@@ -19,10 +19,13 @@ from pydantic import BaseModel
 
 from .. import locations, looklab, managed, review
 from ..agents.looks import Look
+from ..assistant import AssistantError, look_pass
+from ..assistant import edits as claude_edits
 from ..config import Config
 from ..edit import EditSettings, edit_folder
 from ..export import export_folder
 from ..scan.folder import folder_path
+from .claude_api import latest_folder_runs
 from .jobs import JobRunner
 
 REVALIDATE = {"Cache-Control": "no-cache"}
@@ -72,6 +75,15 @@ class SaveLookRequest(BaseModel):
 class UseLookRequest(BaseModel):
     look: str
     scene: bool = False
+
+
+class ClaudeLookRequest(BaseModel):
+    description: str
+    force: bool = False
+
+
+class UndoRequest(BaseModel):
+    version: int | None = None
 
 
 def add_review_routes(
@@ -124,7 +136,14 @@ def add_review_routes(
         ).fetchone()
         location = locations.Location(folder["drive_uuid"], folder["path"])
         return {
-            "folder": {"id": folder["id"], "name": folder["name"], "available": locations.available(location, cfg)},
+            "folder": {
+                "id": folder["id"],
+                "name": folder["name"],
+                "available": locations.available(location, cfg),
+                "claude": bool(folder["claude"]),
+            },
+            "claude_enabled": cfg.claude.enabled,
+            "claude_runs": latest_folder_runs(conn, folder_id),
             "edits": review.edits_of_folder(conn, folder_id),
             "looks": [look.to_json() | {"id": look.id} for look in looklab.all_looks(conn)],
             "exports": {"count": exported[0], "last": exported[1]},
@@ -176,6 +195,16 @@ def add_review_routes(
     def accept(image_id: int, body: AcceptRequest, conn: sqlite3.Connection = Depends(db)) -> dict[str, Any]:
         return act(conn, image_id, lambda: review.apply_proposal(conn, image_id, body.group))
 
+    @app.post("/api/photos/{image_id}/undo")
+    def undo(image_id: int, body: UndoRequest | None = None, conn: sqlite3.Connection = Depends(db)) -> dict[str, Any]:
+        target = body.version if body is not None else None
+        try:
+            claude_edits.undo_recipe(conn, image_id, target_version=target)
+        except AssistantError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        rerender(conn, image_id)
+        return edit_row(conn, image_id)
+
     @app.post("/api/photos/{image_id}/lock")
     def lock(image_id: int, body: LockRequest, conn: sqlite3.Connection = Depends(db)) -> dict[str, Any]:
         try:
@@ -217,6 +246,18 @@ def add_review_routes(
         except locations.DriveUnavailable as exc:
             raise HTTPException(503, str(exc)) from exc
         return {"round": body.round, "variations": [{k: v for k, v in i.items() if k != "path"} for i in items]}
+
+    @app.post("/api/photos/{image_id}/looklab/claude")
+    def look_lab_claude(
+        image_id: int, body: ClaudeLookRequest, conn: sqlite3.Connection = Depends(db)
+    ) -> dict[str, Any]:
+        try:
+            result = look_pass.propose_looks_from_description(conn, cfg, image_id, body.description, force=body.force)
+        except AssistantError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except locations.DriveUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        return {"round": 1, **result}
 
     @app.get("/api/looklab/{key}")
     def look_lab_render(key: str) -> FileResponse:

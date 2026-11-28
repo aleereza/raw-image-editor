@@ -129,6 +129,17 @@ def sort_folder(conn: sqlite3.Connection, folder_id: int) -> SortStats:
         stats.model, clf = active
         probabilities = model_mod.predict(clf, [s.features for s in suggestions])
     modes = trust_modes(conn)
+    claude_bursts = {
+        int(r["burst_id"]): {
+            "best_image_id": int(r["best_image_id"]),
+            "reject_ids": set(catalog.loads(r["reject_ids"], [])),
+            "reason": str(r["reason"]),
+        }
+        for r in conn.execute(
+            "SELECT burst_id, best_image_id, reject_ids, reason FROM burst_suggestions WHERE folder_id = ?",
+            (folder_id,),
+        )
+    }
     now = catalog.now()
     with catalog.transaction(conn):
         conn.execute(
@@ -143,6 +154,25 @@ def sort_folder(conn: sqlite3.Connection, folder_id: int) -> SortStats:
                 pile = "your_call"
             else:
                 pile = pile_for(decision, kind, p, modes)
+            burst_id = item["burst"].get("burst_id")
+            cb = claude_bursts.get(int(burst_id)) if burst_id is not None else None
+            # Claude's burst suggestion refines expression/moment calls without overriding hard technical auto-rejects
+            # and stays a suggestion (your_call) unless the owner enables expression automation.
+            if cb is not None and burst_id is not None and not (pile == "auto_reject" and kind == "technical"):
+                frames = frames_by_burst.get(int(burst_id), {})
+                best_pos = frames.get(cb["best_image_id"], (1, 1))[1]
+                if item["image_id"] == cb["best_image_id"]:
+                    decision, kind = "keep", "expression"
+                    reason = f"Claude: {cb['reason']}"
+                    pile = "your_call"
+                elif item["image_id"] in cb["reject_ids"]:
+                    decision, kind = "reject", "expression"
+                    reason = f"Claude would reject (#{best_pos} is better): {cb['reason']}"
+                    pile = "your_call" if pile != "auto_reject" else pile
+                elif decision == "keep":
+                    decision, kind = "reject", "expression"
+                    reason = f"Claude prefers #{best_pos}: {cb['reason']}"
+                    pile = "your_call"
             stats.piles[pile] += 1
             stats.photos += 1
             conn.execute(

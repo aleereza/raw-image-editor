@@ -47,9 +47,17 @@
   }
 
   const columns = $derived(Math.min(Math.max(frames.length, 2), 6));
+  const claudeSummary = $derived(frames.find((f) => f.burst.claude)?.burst.claude ?? null);
 </script>
 
 <div class="compare" style:--cols={columns}>
+  {#if claudeSummary}
+    <div class="claude-banner">
+      <span class="badge claude">★ Claude suggests #{claudeSummary.best}</span>
+      <span>{claudeSummary.reason}</span>
+      <span class="muted">(<kbd>A</kbd> accepts)</span>
+    </div>
+  {/if}
   <div class="frames">
     {#each frames as frame (frame.id)}
       {@const mark = markOf(frame)}
@@ -67,7 +75,9 @@
         <div class="label">
           <b>#{frame.burst.position}</b>
           <span class="said">{markText(mark)}</span>
-          {#if frame.burst.rank === 1}<span class="badge" title="the app's pick">★ best</span>{/if}
+          {#if frame.burst.claude?.is_best}<span class="badge claude" title={frame.burst.claude.reason}>★ Claude</span>{/if}
+          {#if frame.burst.claude?.reject}<span class="badge warn" title={frame.burst.claude.reason}>Claude: reject</span>{/if}
+          {#if frame.burst.rank === 1}<span class="badge" title="the local ranking's pick">★ best</span>{/if}
           {#if frame.focus.verdict}<span class="badge">{frame.focus.verdict}</span>{/if}
           {#if frame.closed}<span class="badge warn">{frame.closed} blinking</span>{/if}
         </div>
@@ -137,4 +147,6 @@
   .others summary { cursor: pointer; font-size: 12px; }
   .others .strip { opacity: 0.75; }
   .hint { margin-top: 10px; }
+  .claude-banner { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; margin-bottom: 8px; border: 1px solid var(--accent); border-radius: 6px; background: var(--panel); font-size: 13px; }
+  .badge.claude { background: var(--accent); color: #061326; font-weight: 600; }
 </style>

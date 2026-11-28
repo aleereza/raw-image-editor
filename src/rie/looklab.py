@@ -91,17 +91,21 @@ def recipe_with_look(recipe: dict[str, Any], look: Look, camera: tuple[float, fl
     return {**recipe, "params": {g: v for g, v in params.items() if v}, "provenance": provenance}
 
 
-def render_variations(
-    conn: sqlite3.Connection, cfg: Config, image_id: int, base: Look, round_number: int = 1, *, workers: int = 4
+def render_custom_variations(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    image_id: int,
+    items: list[tuple[str, Look]],
+    *,
+    workers: int = 4,
 ) -> list[dict[str, Any]]:
-    """Render the photo with each variation of `base`; returns their labels, looks and cached previews."""
+    """Render an explicit list of `(label, Look)` variations for a photo (used by standard and Claude look lab)."""
     row = conn.execute("SELECT folder_id, name, quick_hash FROM images WHERE id = ?", (image_id,)).fetchone()
     if row is None:
         raise ReviewError(f"no photo {image_id}")
     _version, recipe = load_recipe(conn, image_id)
     camera = _camera_white_balance(conn, image_id)
     raw = folder_path(conn, row["folder_id"], cfg) / row["name"]
-    items = variations(base, round_number)
 
     def one(item: tuple[str, Look]) -> dict[str, Any]:
         label, look = item
@@ -113,6 +117,13 @@ def render_variations(
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         return list(pool.map(one, items))
+
+
+def render_variations(
+    conn: sqlite3.Connection, cfg: Config, image_id: int, base: Look, round_number: int = 1, *, workers: int = 4
+) -> list[dict[str, Any]]:
+    """Render the photo with each variation of `base`; returns their labels, looks and cached previews."""
+    return render_custom_variations(conn, cfg, image_id, variations(base, round_number), workers=workers)
 
 
 def variation_path(cfg: Config, key: str) -> Path:

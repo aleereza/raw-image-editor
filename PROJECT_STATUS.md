@@ -1,8 +1,27 @@
 # Project status
 
-Last updated: 2026-11-27
+Last updated: 2026-11-28
 
 The state of the code. Notes about one installation, such as its photo drive and sample set, belong in the Git-ignored `local/` folder.
+
+## Phase 3: Claude passes, MCP server and taste notes (built on `phase-3`)
+
+Phase 3 (plan §5, §4.11, §4.12, §6.6, §10; ADR 0022) is built on branch `phase-3` (worktree `.worktrees/phase-3`) and waits for live runs on a real shoot to measure Claude plan usage, burst-pick agreement, and override reduction. The first run of this code moves the catalog to schema 3 (migration `0003_phase3.sql`), so an older checkout cannot open it afterwards.
+
+- **Manual triggers for now (ADR 0022):** `rie open` and `rie edit` stay local by default until plan usage is measured on a real shoot; pass `--claude` on either, run `rie claude ...`, or click the buttons in the UI (`Claude bursts`, `Claude polish`, `Draft taste notes`, `Ask Claude` in Look Lab). `[claude].enabled` in `config.toml` and per-folder `folders.claude` toggles gate every pass and MCP call.
+- **MCP server (`rie mcp`, `src/rie/mcp/`):** non-destructive stdio server on the official MCP Python SDK (`mcp>=2.3,<3`, now in `[project].dependencies`). Exposes `list_folders`, `list_photos`, `list_bursts`, `get_group_sheet`, `suggest_frames`, `get_image`, `get_preview`, `crop_zoom`, `propose_edit` (by `image_ids` or `scene_id`), `render`, `get_taste_notes`, `propose_taste_note`, `list_disagreements` and `propose_look_variations`. Works interactively from Claude Code ("ask anything") and scoped (`--pass cull|edit|taste|look`) for headless runs. No tool can delete, move, rename or touch photo folders; host paths and GPS metadata are stripped.
+- **Headless runner (`src/rie/assistant/runner.py`):** invokes `claude -p` per ADR 0006 (never `--bare`, scratch `cwd` under `<cache>/tmp`), parses `stream-json`, logs token usage, API-equivalent cost and `rate_limit_event` snapshots into `claude_runs`, chunks work, pauses cleanly on rate limits or timeouts, and resumes from `claude_cache` (keyed by content hash, recipe/sheet hash, taste notes and prompt version).
+- **Commands:**
+  - `rie claude cull FOLDER [--chunk-size 8] [--force]` builds cached numbered burst sheets (`<cache>/claude/sheets/`, ≤ 1568 px, frames + 180 px face crops), records Claude's burst pick, ranking, reject flags and one-line reason in `burst_suggestions`, and re-sorts the folder (preserving local technical auto-rejects; Claude calls stay suggestions in `your_call`).
+  - `rie claude edit FOLDER [--photo NAME ...] [--chunk-size 6] [--force] [--no-qa]` sends before/after 1024 px pairs and histogram/clipping stats, allows 100% `crop_zoom` on faces/eyes, applies bounded deltas (`±1.0 EV`, `±1000 K`/`±40 mired`, `±0.15` tint, `±25` highlights/shadows, `±15` vibrance/saturation/contrast, `±3.0°` rotation) without overriding locked parameters, creates an undoable `recipe_history` version, re-renders modified photos and runs QA.
+  - `rie claude taste FOLDER` drafts pending `taste_proposals` from bursts and overrides where the owner disagreed with Claude or the app (skips calling Claude when there are no disagreements).
+  - `rie claude look FOLDER --photo NAME DESCRIPTION [--force]` asks Claude for 4 structured look candidates matching a plain-language description and renders them into the Look Lab cache.
+  - `rie claude status [FOLDER]` lists recent runs, cache hits, cost, pending taste proposals and edit A/B override rates.
+- **UI updates:**
+  - **Separate Taste page (`/taste.html`):** "Tell the app" quick note box, inline-editable pending Claude `taste_proposals` (approve into `<data>/taste.md` or dismiss), direct `taste.md` editor, trust-dial switches and personal model versions/rollback, folder-by-folder agreement and Claude vs. local edit override table, and recent Claude runs.
+  - **Folders, Cull & Compare:** top-bar `Taste` link with pending proposal badge; per-folder Claude toggle checkbox; `Claude bursts` / `Resume Claude bursts` button; `★ Claude` badge and reason banner in burst compare; `A` accepts Claude's pick (falling back to local rank 1).
+  - **Review & Look Lab:** `Claude polish` / `Resume Claude polish` button, Claude chips alongside local agents, one-key recipe undo (`Ctrl+Z` / `undo recipe`), and a "Describe a look for Claude" bar in Look Lab.
+- **Limits:** not yet run on a real shoot, so burst-pick agreement, edit override reduction and actual Claude plan usage share remain to be measured; interactive `propose_edit` via MCP does not automatically re-render unless Claude calls `render` (by design, so batching scene edits renders once).
 
 ## Phase 2: edit agents (built, merged into master)
 
@@ -148,7 +167,8 @@ Measured on the reference machine (Ryzen 7 3700X, 32 GB) with the 29 sample NEFs
   - a noise floor per ISO bucket, and depth of field from the focus distance;
   - per-scene smile weights;
   - Playwright smoke tests in the test suite (the UI was checked with a scratch script in headless Chromium).
-- **Phases 2–4:** the edit agents, managed sidecars and export (Phase 2); the MCP server and Claude's passes (Phase 3); taste notes, the look lab and widening the trust dial (Phases 3–4).
+- **Phase 4:** widening the trust dial, suggesting looks per scene, evolving looks from repeated nudges, editing style memory from `overrides`, and systemd packaging.
+- **Phase 3 checks that need a live run on the owner's account:** burst-pick agreement on a real shoot, actual Claude plan usage share per folder, edit-pass A/B override reduction on the golden set, and interactive `rie mcp` scene edit verification in Claude Code.
 
 ## Next steps
 

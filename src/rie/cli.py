@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 from . import catalog, config, drive, locations, safety
+from .assistant import AssistantError
 from .cull import actions
 from .cull.actions import CullError
 from .edit import EditError
@@ -53,6 +54,9 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("folder", type=Path, help="the shoot folder")
     o.add_argument("--no-analysis", action="store_true", help="only scan and make previews")
     o.add_argument("--workers", type=int, help="analysis processes (default: analysis.workers)")
+    o_claude = o.add_mutually_exclusive_group()
+    o_claude.add_argument("--claude", action="store_true", help="also run Claude's culling pass after analysis")
+    o_claude.add_argument("--no-claude", action="store_true", help="skip Claude's culling pass (default for now)")
 
     sv = commands.add_parser("serve", help="start the culling UI (http://localhost:7317 by default)")
     sv.add_argument("--host", help="address to listen on (default: server.host)")
@@ -73,6 +77,9 @@ def build_parser() -> argparse.ArgumentParser:
     ed.add_argument("--no-qa", action="store_true", help="skip the checks on the edited render")
     ed.add_argument("--workers", type=int, default=4, help="photos at a time (default 4)")
     ed.add_argument("--size", type=int, metavar="PX", help="long edge of the previews (default render.preview_size)")
+    ed_claude = ed.add_mutually_exclusive_group()
+    ed_claude.add_argument("--claude", action="store_true", help="also run Claude's editing pass after the agents")
+    ed_claude.add_argument("--no-claude", action="store_true", help="skip Claude's editing pass (default for now)")
 
     ex = commands.add_parser("export", help="write full-size JPEGs of the edited, kept photos into the folder's jpg/")
     ex.add_argument("folder", type=Path, help="the shoot folder, edited before with `rie edit`")
@@ -85,6 +92,45 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("folders", type=Path, nargs="+", help="shoot folders whose sidecars hold the owner's edits")
     ev.add_argument("--agent", choices=("wb", "geometry", "all"), default="all", help="which agent (default all)")
     ev.add_argument("--workers", type=int, default=4, help="photos at a time (default 4)")
+
+    mcp_cmd = commands.add_parser("mcp", help="start the stdio MCP server for Claude Code (interactive or pass-scoped)")
+    mcp_cmd.add_argument(
+        "--pass", dest="pass_kind", choices=("cull", "edit", "taste", "look"), help="scope tools to a pass"
+    )
+    mcp_cmd.add_argument("--folder", type=int, help="folder id for a scoped pass")
+    mcp_cmd.add_argument("--run-id", type=int, help="claude_runs id for a scoped pass")
+    mcp_cmd.add_argument("--prompt-version", default="interactive", help="prompt version tag")
+    mcp_cmd.add_argument("--items", default="", help="comma-separated burst or image ids")
+    mcp_cmd.add_argument("--cache-key", default="", help="optional cache key for look pass")
+
+    cl = commands.add_parser("claude", help="run Claude Code passes manually (cull, edit, taste, look) or inspect runs")
+    cl_sub = cl.add_subparsers(dest="claude_cmd", required=True)
+
+    cl_cull = cl_sub.add_parser("cull", help="suggest the best frame in each burst of an opened folder")
+    cl_cull.add_argument("folder", type=Path, help="shoot folder opened with `rie open`")
+    cl_cull.add_argument("--chunk-size", type=int, default=8, help="bursts per Claude run (default 8)")
+    cl_cull.add_argument("--force", action="store_true", help="ignore cached burst suggestions")
+
+    cl_edit = cl_sub.add_parser("edit", help="refine automated edits on kept photos within safe bounds")
+    cl_edit.add_argument("folder", type=Path, help="shoot folder edited with `rie edit`")
+    cl_edit.add_argument("--photo", action="append", help="only this photo, by file name (repeat for more)")
+    cl_edit.add_argument("--chunk-size", type=int, default=6, help="photos per Claude run (default 6)")
+    cl_edit.add_argument("--force", action="store_true", help="ignore cached edit evaluations")
+    cl_edit.add_argument("--no-qa", action="store_true", help="skip QA checks after re-rendering Claude's changes")
+
+    cl_taste = cl_sub.add_parser("taste", help="draft pending taste.md proposals from a folder's culling disagreements")
+    cl_taste.add_argument("folder", type=Path, help="shoot folder opened and culled in the app")
+
+    cl_look = cl_sub.add_parser("look", help="generate look lab variations from a plain-language description")
+    cl_look.add_argument("folder", type=Path, help="shoot folder opened with `rie open`")
+    cl_look.add_argument("--photo", required=True, help="photo file name")
+    cl_look.add_argument("description", help="description of the desired look")
+    cl_look.add_argument("--force", action="store_true", help="ignore cached variations")
+
+    cl_status = cl_sub.add_parser(
+        "status", help="show recent Claude runs, usage, rate limits and pending taste proposals"
+    )
+    cl_status.add_argument("folder", type=Path, nargs="?", help="optional shoot folder to filter by")
     return parser
 
 
@@ -167,10 +213,15 @@ def _progress(step: str, done: int, total: int) -> None:
 
 def cmd_open(args: argparse.Namespace, cfg: config.Config) -> int:
     conn = catalog.connect(cfg.catalog_path)
+    claude_summary = None
     try:
         result = open_folder(
             conn, cfg, args.folder, progress=_progress, analyze=not args.no_analysis, workers=args.workers
         )
+        if getattr(args, "claude", False) and not args.no_analysis:
+            from .assistant import cull_pass
+
+            claude_summary = cull_pass.run_cull_pass(conn, cfg, result.scan.folder_id, progress=_progress)
         catalog.backup(conn, cfg.paths.data)
     finally:
         conn.close()
@@ -212,6 +263,8 @@ def cmd_open(args: argparse.Namespace, cfg: config.Config) -> int:
             f"sorted by {result.sort.model}: {piles['your_call']} your call, {piles['auto_reject']} auto-reject, "
             f"{piles['auto_keep']} auto-keep"
         )
+    if claude_summary is not None:
+        _print_claude_summary(claude_summary)
     return 0
 
 
@@ -310,6 +363,13 @@ def cmd_edit(args: argparse.Namespace, cfg: config.Config) -> int:
             conn, cfg, folder_id, settings=settings, image_ids=ids, all_photos=args.all, progress=_progress
         )
         run_id = store_run(conn, run)
+        claude_summary = None
+        if getattr(args, "claude", False):
+            from .assistant import edit_pass
+
+            claude_summary = edit_pass.run_edit_pass(
+                conn, cfg, folder_id, image_ids=ids, qa_check=not args.no_qa, progress=_progress
+            )
         catalog.backup(conn, cfg.paths.data)
         page = write_report(run, cfg)
     finally:
@@ -327,6 +387,8 @@ def cmd_edit(args: argparse.Namespace, cfg: config.Config) -> int:
         for error in photo.errors:
             print(f"  {photo.ctx.name}: {error}", file=sys.stderr)
     print(f"stored as edit run {run_id}; review it in `rie serve` (Review) or the report: {page}")
+    if claude_summary is not None:
+        _print_claude_summary(claude_summary)
     return 0
 
 
@@ -373,6 +435,130 @@ def cmd_eval(args: argparse.Namespace, cfg: config.Config) -> int:
     return 0
 
 
+def _print_claude_summary(summary: object) -> None:
+    from .assistant.cull_pass import PassSummary
+
+    assert isinstance(summary, PassSummary)
+    cost = f", ~${summary.cost_usd:.3f} API-equiv" if summary.cost_usd else ""
+    cached = f" ({summary.cached_hits} cached)" if summary.cached_hits else ""
+    extra = ""
+    if "adjusted" in summary.extra:
+        extra = f", adjusted {summary.extra['adjusted']} photos"
+    elif "proposed" in summary.extra:
+        extra = f", proposed {summary.extra['proposed']} taste notes"
+    print(
+        f"claude {summary.kind} (run {summary.run_id}): {summary.state}, "
+        f"{summary.items_done}/{summary.items_total} items{cached}, "
+        f"{summary.chunks_done}/{summary.chunks_total} chunks in {summary.seconds:.1f} s{cost}{extra}"
+    )
+    if summary.error:
+        print(f"  {summary.error}", file=sys.stderr)
+
+
+def cmd_mcp(args: argparse.Namespace, cfg: config.Config) -> int:
+    from .mcp.server import ServerContext, run_stdio
+
+    items = tuple(int(tok) for tok in args.items.split(",") if tok.strip())
+    ctx = ServerContext(
+        cfg=cfg,
+        pass_kind=args.pass_kind,
+        folder_id=args.folder,
+        run_id=args.run_id,
+        prompt_version=args.prompt_version,
+        item_ids=items,
+        cache_key=args.cache_key,
+    )
+    run_stdio(ctx)
+    return 0
+
+
+def cmd_claude(args: argparse.Namespace, cfg: config.Config) -> int:
+    from .assistant import cull_pass, edit_pass, look_pass, taste, taste_pass
+
+    conn = catalog.connect(cfg.catalog_path)
+    try:
+        if args.claude_cmd == "status":
+            folder_id = _catalog_folder(conn, cfg, args.folder) if args.folder else None
+            if folder_id is not None:
+                runs = conn.execute(
+                    "SELECT * FROM claude_runs WHERE folder_id = ? ORDER BY id DESC LIMIT 15", (folder_id,)
+                ).fetchall()
+                ab = edit_pass.ab_summary(conn, folder_id)
+            else:
+                runs = conn.execute("SELECT * FROM claude_runs ORDER BY id DESC LIMIT 15").fetchall()
+                ab = None
+            pending = taste.list_proposals(conn, status="pending")
+            print(f"claude: enabled={cfg.claude.enabled}, model={cfg.claude.model or '(Claude Code default)'}")
+            print(f"taste notes: {taste.taste_path(cfg)} ({len(pending)} pending proposals)")
+            if not runs:
+                print("runs: none yet")
+            for r in runs:
+                cost = f" ~${r['cost_usd']:.3f}" if r["cost_usd"] else ""
+                print(
+                    f"  run {r['id']} [{r['kind']} {r['prompt_version']}] folder={r['folder_id']} "
+                    f"{r['state']} {r['items_done']}/{r['items_total']} ({r['cached_hits']} cached){cost}"
+                )
+            if ab and ab["edited"]:
+                print(f"edit A/B: {json.dumps(ab)}")
+            return 0
+
+        folder_id = _catalog_folder(conn, cfg, args.folder)
+        if args.claude_cmd == "cull":
+            summary = cull_pass.run_cull_pass(
+                conn, cfg, folder_id, chunk_size=args.chunk_size, force=args.force, progress=_progress
+            )
+            catalog.backup(conn, cfg.paths.data)
+            _print_claude_summary(summary)
+            return 0 if summary.state in ("done", "paused") else 1
+        if args.claude_cmd == "edit":
+            ids = None
+            if args.photo:
+                marks = ",".join("?" * len(args.photo))
+                rows = conn.execute(
+                    f"SELECT id FROM images WHERE folder_id = ? AND name IN ({marks})", (folder_id, *args.photo)
+                ).fetchall()
+                if len(rows) != len(set(args.photo)):
+                    raise CullError("some --photo names are not in the folder")
+                ids = [int(r["id"]) for r in rows]
+            summary = edit_pass.run_edit_pass(
+                conn,
+                cfg,
+                folder_id,
+                image_ids=ids,
+                chunk_size=args.chunk_size,
+                force=args.force,
+                qa_check=not args.no_qa,
+                progress=_progress,
+            )
+            catalog.backup(conn, cfg.paths.data)
+            _print_claude_summary(summary)
+            return 0 if summary.state in ("done", "paused") else 1
+        if args.claude_cmd == "taste":
+            summary = taste_pass.run_taste_pass(conn, cfg, folder_id, progress=_progress)
+            catalog.backup(conn, cfg.paths.data)
+            _print_claude_summary(summary)
+            return 0 if summary.state in ("done", "paused") else 1
+        if args.claude_cmd == "look":
+            row = conn.execute(
+                "SELECT id FROM images WHERE folder_id = ? AND name = ?", (folder_id, args.photo)
+            ).fetchone()
+            if row is None:
+                raise CullError(f"no photo {args.photo} in {args.folder}")
+            result = look_pass.propose_looks_from_description(
+                conn, cfg, int(row["id"]), args.description, force=args.force
+            )
+            print(
+                f"look variations for {args.photo} ({'cached' if result['cached'] else 'generated'}): "
+                f"{len(result['variations'])}"
+            )
+            for v in result["variations"]:
+                print(f"  - {v['label']} (key {v['key']})")
+            return 0
+    finally:
+        conn.close()
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -393,6 +579,10 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_eval(args, cfg)
         if args.command == "export":
             return cmd_export(args, cfg)
+        if args.command == "mcp":
+            return cmd_mcp(args, cfg)
+        if args.command == "claude":
+            return cmd_claude(args, cfg)
     except (
         config.ConfigError,
         RecipeError,
@@ -405,6 +595,7 @@ def main(argv: list[str] | None = None) -> int:
         EditError,
         ExportError,
         ReviewError,
+        AssistantError,
     ) as exc:
         print(f"rie: {exc}", file=sys.stderr)
         return 2

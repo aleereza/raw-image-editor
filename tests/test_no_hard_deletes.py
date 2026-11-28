@@ -57,6 +57,18 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("scan/previews.py", "write_cached", ".replace"): "renames a cached preview into place under <cache>",
     ("engine/rawtherapee.py", "RawTherapee.render", ".replace"): "renames a finished render into place; `rie render`"
     " refuses outputs inside the photos folder",
+    ("assistant/taste.py", "write_notes", ".write_text"): "writes <data>/taste.md under a temporary name in <data>",
+    ("assistant/taste.py", "write_notes", ".replace"): "renames <data>/taste.md into place inside <data>",
+    (
+        "assistant/runner.py",
+        "run_chunk",
+        "tempfile.TemporaryDirectory",
+    ): "temporary MCP config and cwd under <cache>/tmp",
+    (
+        "assistant/runner.py",
+        "run_chunk",
+        ".write_text",
+    ): "writes temporary mcp-config.json and rie-config.toml under <cache>/tmp",
 }
 
 

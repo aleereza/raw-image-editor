@@ -71,7 +71,7 @@ def test_the_migration_adds_the_phase_2_tables(conn):
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"edit_runs", "proposals", "edits", "overrides", "exports", "looks"} <= tables
     assert "written" in {r[1] for r in conn.execute("PRAGMA table_info(sidecars)")}
-    assert catalog.schema_version(conn) == 2
+    assert catalog.schema_version(conn) >= 2
 
 
 def test_a_nudge_locks_the_value_records_the_override_and_versions_the_recipe(conn, folder):

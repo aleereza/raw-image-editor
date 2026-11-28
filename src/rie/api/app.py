@@ -26,10 +26,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .. import catalog, locations, safety
 from ..analysis.faces import models_available
+from ..assistant import bursts as claude_bursts
 from ..config import REPO_ROOT, Config
 from ..cull import actions, piles
 from ..cull import model as model_mod
 from ..scan import previews
+from .claude_api import add_claude_routes, latest_folder_runs
 from .jobs import JobRunner
 from .review_api import add_review_routes
 
@@ -157,7 +159,7 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
     # -- status and folders ---------------------------------------------------------------------------------------
 
     @app.get("/api/status")
-    def status() -> dict[str, Any]:
+    def status(conn: sqlite3.Connection = Depends(db)) -> dict[str, Any]:
         state = locations.status(cfg)
         space = None
         if state.connected and state.mountpoint is not None:
@@ -173,12 +175,15 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
                 "low": report.low,
                 "text": report.describe(),
             }
+        pending_taste = int(conn.execute("SELECT COUNT(*) FROM taste_proposals WHERE status = 'pending'").fetchone()[0])
         return {
             "drive": {"state": str(state.state), "detail": state.detail, "configured": bool(cfg.drive.uuid)},
             "space": space,
             "trash_autoempty": findings,
             "face_models": models_available(),
             "photos_root": str(cfg.paths.photos) if cfg.paths.photos else None,
+            "claude": {"enabled": cfg.claude.enabled, "model": cfg.claude.model},
+            "pending_taste_proposals": pending_taste,
         }
 
     @app.get("/api/folders")
@@ -205,6 +210,7 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
                     "opened_at": r["opened_at"],
                     "analyzed_at": r["analyzed_at"],
                     "culled_at": r["culled_at"],
+                    "claude": bool(r["claude"]),
                 }
             )
         return out
@@ -304,6 +310,8 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
             "trust": piles.trust_modes(conn),
             "proposals": actions.trust_proposals(conn),
             "model": dict(model) if model else None,
+            "claude": bool(row["claude"]),
+            "claude_runs": latest_folder_runs(conn, folder_id),
         }
 
     @app.get("/api/folders/{folder_id}/photos")
@@ -324,12 +332,20 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
             "WHERE i.folder_id = ? AND i.state != 'missing' ORDER BY i.capture_time, i.shutter_count, i.name",
             (folder_id,),
         ).fetchall()
+        cb_by_burst = claude_bursts.folder_burst_suggestions(conn, folder_id)
+        pos_by_id: dict[int, int] = {}
+        for r in rows:
+            b = catalog.loads(r["burst"], {}) or {}
+            if b.get("position") is not None:
+                pos_by_id[int(r["id"])] = int(b["position"])
         out = []
         for r in rows:
             meta = catalog.loads(r["meta"], {})
             focus = catalog.loads(r["focus"], {}) or {}
             burst = catalog.loads(r["burst"], {}) or {}
             look = catalog.loads(r["look"], {}) or {}
+            bid = burst.get("burst_id")
+            cb = cb_by_burst.get(int(bid)) if bid is not None else None
             exposure = meta.get("exposure_time")
             settings = " ".join(
                 part
@@ -361,12 +377,23 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
                     "owner_reason": r["owner_reason"],
                     "scene": r["scene_id"],
                     "burst": {
-                        "id": burst.get("burst_id"),
+                        "id": bid,
                         "size": burst.get("size", 1),
                         "rank": burst.get("rank", 1),
                         "position": burst.get("position", 1),
                         "best": burst.get("best"),
                         "issues": burst.get("issues", []),
+                        "claude": (
+                            {
+                                "best": pos_by_id.get(cb["best_image_id"]),
+                                "is_best": int(r["id"]) == cb["best_image_id"],
+                                "reject": int(r["id"]) in cb["reject_ids"],
+                                "reason": cb["reason"],
+                                "source": cb["source"],
+                            }
+                            if cb is not None
+                            else None
+                        ),
                     },
                     "focus": {
                         "verdict": focus.get("verdict"),
@@ -636,6 +663,7 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     add_review_routes(app, cfg, db, runner)  # Phase 2: review, export and the look lab (/review.html)
+    add_claude_routes(app, cfg, db, runner)  # Phase 3: Claude passes, taste notes and /taste.html
 
     if (WEB_DIST / "index.html").is_file():
         app.mount("/", WebFiles(directory=WEB_DIST, html=True), name="web")

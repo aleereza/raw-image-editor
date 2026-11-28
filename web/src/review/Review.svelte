@@ -200,7 +200,20 @@
   }
 
   function groupOf(p: Proposal): string {
+    if (p.agent.startsWith("claude:")) {
+      const first = Object.keys(p.applied)[0] ?? Object.keys(p.params)[0];
+      return first && LABELS[first] ? first : "exposure";
+    }
     return AGENT_GROUP[p.agent.split("@")[0]] ?? p.agent;
+  }
+
+  function formatClaudeProposal(p: Proposal): string {
+    const parts: string[] = [];
+    for (const [g, vals] of Object.entries(p.applied)) {
+      const formatted = formatParams(g, vals);
+      if (formatted) parts.push(`${LABELS[g] ?? g}: ${formatted}`);
+    }
+    return parts.join(" · ") || "no change";
   }
 
   function formatParams(g: string, p: Record<string, unknown>): string {
@@ -390,6 +403,19 @@
     run(() => reviewApi.edit(folderId!, all), () => (message = "Editing in the background…"));
   }
 
+  function startClaudeEdit() {
+    if (folderId === null) return;
+    run(() => reviewApi.claudeEdit(folderId!, false), () => (message = "Running Claude editing pass in the background…"));
+  }
+
+  function undoLast() {
+    if (!current || !current.can_undo) return void (message = "Nothing earlier to undo.");
+    run(() => reviewApi.undo(current!.id), (e) => {
+      replace(e);
+      message = `Restored earlier recipe (now v${e.version}).`;
+    });
+  }
+
   function startExport() {
     if (folderId === null) return;
     run(() => reviewApi.exportFolder(folderId!), () => (message = "Exporting full-size JPEGs into jpg/…"));
@@ -405,7 +431,12 @@
       if (event.key === "Escape") lab = false;
       return;
     }
-    if (event.target instanceof HTMLInputElement) return;
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "z") {
+      event.preventDefault();
+      undoLast();
+      return;
+    }
     const keys: Record<string, () => void> = {
       ArrowRight: () => move(1),
       ArrowLeft: () => move(-1),
@@ -496,9 +527,17 @@
       <button onclick={() => startEdit(false)} disabled={busy || !!activeJob} title="Run the edit agents on the kept photos again; your changes stay">
         Edit again
       </button>
+      <button
+        onclick={startClaudeEdit}
+        disabled={busy || !!activeJob || !data.edits.length || !(data.claude_enabled ?? true) || !(data.folder.claude ?? true)}
+        title="Ask Claude to inspect before/after renders and refine edits within bounds (manual trigger)"
+      >
+        {data.claude_runs?.edit?.state === "paused" ? "Resume Claude polish" : "Claude polish"}
+      </button>
       <button class="primary" onclick={startExport} disabled={busy || !!activeJob || !data.edits.length} title="Write full-size JPEGs into jpg/">
         Export {data.exports.count ? `(${data.exports.count} done)` : ""}
       </button>
+      <a class="nav-link" href="/taste.html" title="Edit taste notes, Claude proposals and agreement">Taste</a>
       <button onclick={() => (help = !help)} title="Guide and keys (?)">?</button>
     {/if}
   </header>
@@ -574,19 +613,21 @@
               <span class="muted">look {current.look} · recipe v{current.version}</span>
             </div>
             <ul class="chips">
-              {#each current.proposals as p (p.agent)}
+              {#each current.proposals as p (p.id ?? p.agent)}
                 {#if p.band !== "abstained" || p.flags.length}
+                  {@const isClaude = p.agent.startsWith("claude:")}
                   <li>
                     <button
                       class="chip band-{p.band}"
+                      class:claude={isClaude}
                       class:selected={group === groupOf(p)}
                       onclick={() => (group = groupOf(p))}
                       title={p.why}
                     >
-                      <b>{LABELS[groupOf(p)] ?? p.agent}</b>
-                      {value(current, groupOf(p))} · {Math.round(p.confidence * 100)} %
-                      {#if locked(current, groupOf(p))}🔒{/if}
-                      {#if owner(current, groupOf(p))}<span class="badge">yours</span>{/if}
+                      <b>{isClaude ? "Claude" : (LABELS[groupOf(p)] ?? p.agent)}</b>
+                      {isClaude ? formatClaudeProposal(p) : value(current, groupOf(p))} · {Math.round(p.confidence * 100)} %
+                      {#if !isClaude && locked(current, groupOf(p))}🔒{/if}
+                      {#if !isClaude && owner(current, groupOf(p))}<span class="badge">yours</span>{/if}
                       <span class="why">{p.why}</span>
                     </button>
                   </li>
@@ -621,6 +662,9 @@
             </button>
           {/if}
           <button onclick={reset}><kbd>R</kbd> reset {LABELS[group].toLowerCase()} to as shot</button>
+          {#if current.can_undo}
+            <button onclick={undoLast} disabled={busy} title="Restore the previous recipe version (Ctrl+Z)"><kbd>Ctrl+Z</kbd> undo recipe</button>
+          {/if}
           <button onclick={toggleLock}><kbd>L</kbd> {locked(current, group) ? "unlock" : "lock"} {LABELS[group].toLowerCase()}</button>
           <button onclick={applyScene}><kbd>S</kbd> apply {LABELS[group].toLowerCase()} to the scene</button>
           <button onclick={() => toggleZoom()}><kbd>Z</kbd> {zoom ? "fit photo" : "zoom in"}</button>
@@ -641,6 +685,7 @@
     <LookLab
       photo={current}
       looks={data.looks}
+      claudeAllowed={(data.claude_enabled ?? true) && (data.folder.claude ?? true)}
       onclose={() => (lab = false)}
       onchanged={(text) => {
         message = text;
@@ -656,6 +701,7 @@
   header { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   header h1 { font-size: 16px; margin: 0; }
   .home { color: var(--text); text-decoration: none; font-weight: 600; }
+  .nav-link { color: var(--accent); text-decoration: none; font-size: 13px; }
   .sep { color: var(--muted); }
   .folder { color: var(--muted); margin-right: 8px; }
   .grow { flex: 1; }
@@ -687,6 +733,7 @@
   .chip.band-conservative { border-left-color: var(--warn); }
   .chip.band-as_shot { border-left-color: var(--reject); }
   .chip.band-locked { border-left-color: var(--accent); }
+  .chip.claude { border-left-color: var(--accent); background: rgba(106, 162, 255, 0.08); }
   .chip .why { display: block; color: var(--muted); font-size: 12px; }
   .reasons { margin: 6px 0 0; padding-left: 18px; color: var(--warn); }
   .actions { min-height: 0; border-left: 1px solid var(--line); padding: 10px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
