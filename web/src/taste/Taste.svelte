@@ -120,6 +120,26 @@
     );
   }
 
+  function usageNote(r: { error: string | null; rate_limits: Record<string, unknown>[] }): string {
+    if (r.error) return r.error;
+    const windows = (key: "five_hour" | "seven_day") =>
+      r.rate_limits
+        .map((ev) => {
+          const info = ev.rate_limit_info as Record<string, unknown> | undefined;
+          const uw = info?.unifiedWindows as Record<string, { utilization?: number }> | undefined;
+          const u = uw?.[key]?.utilization;
+          return typeof u === "number" ? Math.round(u * 100) : null;
+        })
+        .filter((v): v is number => v !== null);
+    const h5 = windows("five_hour");
+    const d7 = windows("seven_day");
+    const parts: string[] = [];
+    if (h5.length) parts.push(`5h: ${h5[0]}% → ${h5[h5.length - 1]}%`);
+    if (d7.length) parts.push(`7d: ${d7[0]}% → ${d7[d7.length - 1]}%`);
+    if (parts.length) return parts.join(" · ");
+    return r.rate_limits.length ? `${r.rate_limits.length} rate-limit event(s)` : "";
+  }
+
   onMount(() => {
     load();
     let hadActive = false;
@@ -323,7 +343,7 @@
                 <td>{r.cached_hits}</td>
                 <td>{r.model ?? "—"}</td>
                 <td>{r.cost_usd ? `$${r.cost_usd.toFixed(3)}` : "—"}</td>
-                <td class="muted">{r.error ?? (r.rate_limits.length ? `${r.rate_limits.length} rate-limit event(s)` : "")}</td>
+                <td class="muted">{usageNote(r)}</td>
               </tr>
             {:else}
               <tr><td colspan="8" class="muted">No Claude passes run yet.</td></tr>

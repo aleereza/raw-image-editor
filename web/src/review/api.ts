@@ -7,6 +7,7 @@ export interface Proposal {
   agent: string;
   params: Params;
   applied: Params;
+  deltas?: Params;
   confidence: number;
   band: "apply" | "conservative" | "as_shot" | "abstained" | "locked";
   why: string;

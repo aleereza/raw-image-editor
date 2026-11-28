@@ -27,7 +27,7 @@
 
   let folderId = $state<number | null>(null);
   let data = $state<FolderEdits | null>(null);
-  let filter = $state<"review" | "all">("review");
+  let filter = $state<"review" | "claude" | "all">("review");
   let currentId = $state<number | null>(null);
   let showBefore = $state(false);
   let group = $state("exposure");
@@ -49,9 +49,20 @@
   let zoomFocus = $state<[number, number] | null>(null);
 
   const needing = (e: Edit) => e.review && !e.reviewed;
-  const shown = $derived(data ? data.edits.filter((e) => filter === "all" || needing(e) || e.id === currentId) : []);
+  const claudeEdited = (e: Edit) => e.proposals.some((p) => p.agent.startsWith("claude:") && p.band === "apply");
+  const shown = $derived(
+    data
+      ? data.edits.filter(
+          (e) =>
+            filter === "all" ||
+            (filter === "claude" ? claudeEdited(e) : needing(e)) ||
+            e.id === currentId,
+        )
+      : [],
+  );
   const current = $derived(data?.edits.find((e) => e.id === currentId) ?? null);
   const needCount = $derived(data ? data.edits.filter(needing).length : 0);
+  const claudeCount = $derived(data ? data.edits.filter(claudeEdited).length : 0);
   const activeJob = $derived(
     jobs.find((j) => j.folder_id === folderId && (j.state === "running" || j.state === "queued")) ?? null,
   );
@@ -209,12 +220,25 @@
   }
 
   function formatClaudeProposal(p: Proposal): string {
-    const parts: string[] = [];
+    const deltaParts: string[] = [];
+    for (const [g, vals] of Object.entries(p.deltas ?? {})) {
+      for (const [k, v] of Object.entries(vals)) {
+        if (typeof v !== "number") continue;
+        const sign = v >= 0 ? "+" : "";
+        if (k === "ev") deltaParts.push(`${sign}${v.toFixed(2)} EV`);
+        else if (k === "temperature_k") deltaParts.push(`${sign}${Math.round(v)} K`);
+        else if (k === "tint") deltaParts.push(`tint ${sign}${v.toFixed(2)}`);
+        else if (k === "rotate_deg") deltaParts.push(`${sign}${v.toFixed(2)}°`);
+        else deltaParts.push(`${k.replace(/_/g, " ")} ${sign}${v}`);
+      }
+    }
+    const finalParts: string[] = [];
     for (const [g, vals] of Object.entries(p.applied)) {
       const formatted = formatParams(g, vals);
-      if (formatted) parts.push(`${LABELS[g] ?? g}: ${formatted}`);
+      if (formatted) finalParts.push(`${LABELS[g] ?? g}: ${formatted}`);
     }
-    return parts.join(" · ") || "no change";
+    if (deltaParts.length && finalParts.length) return `${deltaParts.join(", ")} → ${finalParts.join(" · ")}`;
+    return finalParts.join(" · ") || deltaParts.join(", ") || "no change";
   }
 
   function formatParams(g: string, p: Record<string, unknown>): string {
@@ -519,6 +543,17 @@
     {#if data}
       <span class="folder">{data.folder.name}</span>
       <button class:on={filter === "review"} onclick={() => (filter = "review")}>Needs a look {needCount}</button>
+      {#if claudeCount > 0}
+        <button
+          class:on={filter === "claude"}
+          onclick={() => {
+            filter = "claude";
+            const first = data?.edits.find(claudeEdited);
+            if (first && (!current || !claudeEdited(current))) select(first.id);
+          }}
+          title="Photos adjusted by Claude"
+        >Claude {claudeCount}</button>
+      {/if}
       <button class:on={filter === "all"} onclick={() => (filter = "all")}>All {data.edits.length}</button>
       <span class="grow"></span>
       {#if data.no_override_share !== null}
@@ -545,7 +580,12 @@
   </header>
 
   {#if activeJob}
-    <div class="job">{activeJob.kind}: {activeJob.step} {activeJob.done}/{activeJob.total}</div>
+    <div class="job">{activeJob.kind}: {activeJob.step || "queued"} {activeJob.total ? `${activeJob.done}/${activeJob.total}` : ""}</div>
+    <div class="loading-bar" class:determinate={activeJob.total > 0} role="progressbar" aria-label="Background job">
+      {#if activeJob.total > 0}
+        <div class="fill" style:width={`${Math.min(100, Math.round((activeJob.done / activeJob.total) * 100))}%`}></div>
+      {/if}
+    </div>
   {/if}
   {#if error}<div class="error">{error}</div>{/if}
 
@@ -564,7 +604,10 @@
           <button class="tile" class:current={e.id === currentId} onclick={() => select(e.id)} title={e.reasons.join("\n")}>
             <img src={reviewUrls.thumb(e)} alt={e.name} loading="lazy" />
             <span class="name">{e.name}</span>
-            {#if needing(e)}<span class="badge warn">needs a look</span>{:else if e.reviewed}<span class="badge keep">seen</span>{/if}
+            <span class="tile-badges">
+              {#if claudeEdited(e)}<span class="badge claude">Claude</span>{/if}
+              {#if needing(e)}<span class="badge warn">needs a look</span>{:else if e.reviewed}<span class="badge keep">seen</span>{/if}
+            </span>
           </button>
         {:else}
           <p class="muted">Nothing needs a look. <button class="link" onclick={() => (filter = "all")}>Show all</button></p>
@@ -748,6 +791,8 @@
   .message { color: var(--muted); font-size: 12px; }
   .badge.warn { background: var(--warn); color: #201800; }
   .badge.keep { background: var(--keep); color: #04170b; }
+  .badge.claude { background: var(--accent); color: #061326; font-weight: 600; }
+  .tile-badges { display: flex; gap: 4px; flex-wrap: wrap; }
   button.link { background: none; border: none; color: var(--accent); padding: 0; }
   @media (max-width: 900px) { .body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) auto; } .strip { flex-direction: row; overflow-x: auto; max-height: 140px; } .tile { width: 120px; } }
 </style>
