@@ -4,6 +4,7 @@
   import { fileSize, loadFolder, say, ui } from "../lib/state.svelte";
 
   let folders = $state<Folder[]>([]);
+  let loadingFolders = $state(true);
   let browse = $state<Browse | null>(null);
   let browseError = $state("");
   let path = $state("");
@@ -14,6 +15,8 @@
       folders = await api.folders();
     } catch (error) {
       say((error as Error).message);
+    } finally {
+      loadingFolders = false;
     }
   }
 
@@ -168,7 +171,7 @@
           </td>
         </tr>
       {:else}
-        <tr><td colspan="7" class="muted">None yet: open one above.</td></tr>
+        <tr><td colspan="7" class="muted">{loadingFolders ? "Loading opened folders…" : "None yet: open one above."}</td></tr>
       {/each}
     </tbody>
   </table>

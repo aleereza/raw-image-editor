@@ -3,6 +3,7 @@
   // before/after, a chip per agent with its reason and confidence, and the owner's nudges, resets, locks, apply to
   // scene, the look lab, open in RawTherapee and export.
   import { onMount, untrack } from "svelte";
+  import { subscribeJobs } from "../lib/events";
   import { reviewApi, reviewUrls, type Edit, type FolderEdits, type Job, type Proposal } from "./api";
   import LookLab from "./LookLab.svelte";
   import ReviewHelp from "./ReviewHelp.svelte";
@@ -487,19 +488,20 @@
       currentId = null;
       load();
     });
-    const events = new EventSource("/api/events");
     let wasActive = false;
-    events.onmessage = (event) => {
-      jobs = JSON.parse(event.data).jobs ?? [];
-      const active = jobs.some((j) => j.folder_id === folderId && (j.state === "running" || j.state === "queued"));
-      if (wasActive && !active) {
-        const last = jobs.filter((j) => j.folder_id === folderId).at(-1);
-        if (last) message = last.message;
-        load();
-      }
-      wasActive = active;
-    };
-    return () => events.close();
+    const stopEvents = subscribeJobs({
+      onJobs: (list) => {
+        jobs = list as Job[];
+        const active = jobs.some((j) => j.folder_id === folderId && (j.state === "running" || j.state === "queued"));
+        if (wasActive && !active) {
+          const last = jobs.filter((j) => j.folder_id === folderId).at(-1);
+          if (last) message = last.message;
+          load();
+        }
+        wasActive = active;
+      },
+    });
+    return () => stopEvents();
   });
 </script>
 

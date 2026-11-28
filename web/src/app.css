@@ -40,3 +40,18 @@ kbd {
 .badge.keep { background: var(--keep); color: #04170b; }
 .badge.reject { background: var(--reject); color: #1d0505; }
 .badge.warn { background: var(--warn); color: #1d1503; }
+.loading-bar {
+  position: relative; height: 3px; width: 100%; overflow: hidden; background: var(--line); flex: none;
+}
+.loading-bar::after {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 35%; background: var(--accent);
+  animation: rie-slide 1.1s ease-in-out infinite;
+}
+.loading-bar .fill {
+  height: 100%; background: var(--accent); transition: width 0.2s ease;
+}
+.loading-bar.determinate::after { display: none; }
+@keyframes rie-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(380%); }
+}

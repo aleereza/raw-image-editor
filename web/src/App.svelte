@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, onReachability, type Photo } from "./lib/api";
+  import { api, onReachability, type Job, type Photo } from "./lib/api";
+  import { subscribeJobs } from "./lib/events";
   import { startTiming, isDecoded, load } from "./lib/images";
   import { urls } from "./lib/api";
   import {
@@ -455,27 +456,26 @@
   onMount(() => {
     api.status().then((s) => (ui.status = s)).catch(() => undefined);
     const timer = setInterval(() => api.status().then((s) => (ui.status = s)).catch(() => undefined), 15000);
-    const events = new EventSource("/api/events");
     let finished = new Set<number>();
-    events.onerror = () => (ui.offline = true); // the browser keeps retrying on its own
-    events.onopen = () => (ui.offline = false);
-    events.onmessage = (message) => {
-      const data = JSON.parse(message.data);
-      ui.jobs = data.jobs;
-      for (const job of ui.jobs) {
-        if (job.state === "done" && !finished.has(job.id)) {
-          finished.add(job.id);
-          if (job.folder_id !== null && job.folder_id === ui.folderId) {
-            refreshFolder();
-            say(
-              job.kind === "claude_cull"
-                ? job.message || "Claude burst suggestions updated"
-                : "analysis done: the app's calls now use focus, faces and bursts",
-            );
+    const stopEvents = subscribeJobs({
+      onReachable: (ok) => (ui.offline = !ok),
+      onJobs: (jobs) => {
+        ui.jobs = jobs as Job[];
+        for (const job of ui.jobs) {
+          if (job.state === "done" && !finished.has(job.id)) {
+            finished.add(job.id);
+            if (job.folder_id !== null && job.folder_id === ui.folderId) {
+              refreshFolder();
+              say(
+                job.kind === "claude_cull"
+                  ? job.message || "Claude burst suggestions updated"
+                  : "analysis done: the app's calls now use focus, faces and bursts",
+              );
+            }
           }
         }
-      }
-    };
+      },
+    });
     const fromHash = () => {
       const folder = Number(new URLSearchParams(location.hash.slice(1)).get("folder"));
       // another folder, or this one again after going back to the folders page (Forward)
@@ -485,7 +485,7 @@
     window.addEventListener("hashchange", fromHash);
     return () => {
       clearInterval(timer);
-      events.close();
+      stopEvents();
       finished = new Set();
       window.removeEventListener("hashchange", fromHash);
     };

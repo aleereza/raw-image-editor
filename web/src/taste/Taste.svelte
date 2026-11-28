@@ -2,24 +2,29 @@
   // Dedicated Taste page (/taste.html, plan §6.6): edit taste.md, quick "tell the app" notes, approve/edit/dismiss
   // Claude's taste proposals, manage trust-dial switches & personal model versions, and inspect agreement + Claude runs.
   import { onMount } from "svelte";
+  import { subscribeJobs, type JobEvent } from "../lib/events";
   import { tasteApi, type TasteData, type TasteProposal } from "./api";
 
   const KINDS = ["technical", "duplicates", "eyes", "expression", "composition"] as const;
 
   let data = $state<TasteData | null>(null);
+  let loading = $state(true);
   let notesDraft = $state("");
   let quickNote = $state("");
   let quickSection = $state("Culling");
   let edits = $state<Record<number, string>>({});
   let busy = $state(false);
+  let jobs = $state<JobEvent[]>([]);
   let message = $state("");
   let error = $state("");
 
   const dirty = $derived(data !== null && notesDraft !== data.notes);
   const pending = $derived((data?.proposals ?? []).filter((p) => p.status === "pending"));
   const decided = $derived((data?.proposals ?? []).filter((p) => p.status !== "pending").slice(0, 12));
+  const activeJob = $derived(jobs.find((j) => j.state === "running" || j.state === "queued") ?? null);
 
   async function load() {
+    loading = true;
     try {
       const fresh = await tasteApi.get();
       data = fresh;
@@ -30,6 +35,8 @@
       error = "";
     } catch (e) {
       error = (e as Error).message;
+    } finally {
+      loading = false;
     }
   }
 
@@ -115,19 +122,20 @@
 
   onMount(() => {
     load();
-    const events = new EventSource("/api/events");
     let hadActive = false;
-    events.onmessage = (event) => {
-      const jobs = JSON.parse(event.data).jobs ?? [];
-      const active = jobs.some((j: { kind: string; state: string }) => j.kind === "claude_taste" && (j.state === "running" || j.state === "queued"));
-      if (hadActive && !active) {
-        const last = jobs.filter((j: { kind: string }) => j.kind === "claude_taste").at(-1);
-        if (last) message = last.message;
-        load();
-      }
-      hadActive = active;
-    };
-    return () => events.close();
+    const stopEvents = subscribeJobs({
+      onJobs: (list) => {
+        jobs = list;
+        const active = list.some((j) => j.kind === "claude_taste" && (j.state === "running" || j.state === "queued"));
+        if (hadActive && !active) {
+          const last = list.filter((j) => j.kind === "claude_taste").at(-1);
+          if (last) message = last.message;
+          load();
+        }
+        hadActive = active;
+      },
+    });
+    return () => stopEvents();
   });
 </script>
 
@@ -137,16 +145,31 @@
     <span class="sep">›</span>
     <h1>Taste &amp; Claude</h1>
     <span class="grow"></span>
+    {#if activeJob}
+      <span class="job">{activeJob.kind}: {activeJob.step || "queued"} {activeJob.total ? `${activeJob.done}/${activeJob.total}` : ""}</span>
+    {/if}
     <a class="nav-link" href="/">Folders</a>
     {#if data}
       <span class="muted">Claude: {data.claude.enabled ? (data.claude.model || "default model") : "off in config"}</span>
     {/if}
   </header>
 
+  {#if loading || busy}
+    <div class="loading-bar" role="progressbar" aria-label="Loading"></div>
+  {:else if activeJob}
+    <div class="loading-bar" class:determinate={activeJob.total > 0} role="progressbar" aria-label="Background job">
+      {#if activeJob.total > 0}
+        <div class="fill" style:width={`${Math.min(100, Math.round((activeJob.done / activeJob.total) * 100))}%`}></div>
+      {/if}
+    </div>
+  {/if}
+
   {#if error}<div class="error">{error}</div>{/if}
   {#if message}<div class="banner">{message}</div>{/if}
 
-  {#if data}
+  {#if !data && loading}
+    <p class="loading-state muted">Loading taste notes, trust dial, and folder history…</p>
+  {:else if data}
     <main>
       <section class="card">
         <h2>Tell the app</h2>
@@ -322,6 +345,8 @@
   .grow { flex: 1; }
   .error { flex: none; padding: 8px 14px; color: var(--reject); border-bottom: 1px solid var(--line); }
   .banner { flex: none; padding: 8px 14px; color: var(--keep); border-bottom: 1px solid var(--line); background: var(--panel); }
+  .job { color: var(--warn); font-size: 12px; }
+  .loading-state { padding: 40px 20px; text-align: center; }
   main { flex: 1; overflow: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 16px; max-width: 1120px; width: 100%; margin: 0 auto; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
   h2 { font-size: 15px; margin: 0; }
