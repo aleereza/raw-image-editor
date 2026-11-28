@@ -1,6 +1,6 @@
 # ADR 0020: GeoCalib confirming lines at a looser uncertainty threshold
 
-- **Status:** accepted; threshold provisional until the golden set exists (plan §9)
+- **Status:** accepted; threshold provisional until the golden set exists (plan §9); extended to horizontal peaks down to `0.4` diagonals in `geometry@5` (ADR 0021)
 - **Date:** 2026-11-27 (Phase 2)
 - **Code:** `src/rie/agents/geometry.py` (`geometry@4`, `GEOCALIB_CONFIRM`), `tests/test_agents.py`, `tests/test_edit.py`
 

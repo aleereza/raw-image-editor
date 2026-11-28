@@ -1,4 +1,4 @@
-"""Geometry agent v4: straightening (plan §4.5, ADRs 0017 and 0020).
+"""Geometry agent v5: straightening (plan §4.5, ADRs 0017, 0020 and 0021).
 
 Line segments (OpenCV's LSD) on the as-shot render, which RawTherapee has already corrected for lens distortion,
 feed length-weighted histograms of how far near-horizontal and near-vertical lines lean. Verticals far from the
@@ -13,9 +13,10 @@ the agreement test catches.
 
 GeoCalib (`rie.agents.gravity`, plan §4.5 item 3) reads the camera's roll from the whole picture, with an
 uncertainty. Where the lines give no roll to act on, GeoCalib's is applied when its uncertainty is at most
-GEOCALIB_SURE: the owner judged its turns right, even on photos left level in the past (ADR 0017). Where the lines
-already give a cautious roll, GeoCalib agreeing within AGREE_AXES confirms it up to GEOCALIB_CONFIRM (ADR 0020). A
-separate horizon detector (item 2) is not used.
+GEOCALIB_SURE: the owner judged its turns right, even on photos left level in the past (ADR 0017). Where horizontal
+lines exist (down to CONFIRM_SUPPORT, including portrait shots whose width is shorter relative to the frame diagonal)
+or both axes give a cautious roll, GeoCalib agreeing within AGREE_AXES confirms the line roll up to GEOCALIB_CONFIRM
+(ADRs 0020 and 0021). A separate horizon detector (item 2) is not used.
 
 Policy: a roll under MIN_ROLL is left alone; up to MAX_ROLL it is corrected; above that it is probably deliberate
 and only flagged. RawTherapee's AutoFill enlarges the turned picture to hide the corners (ADR 0001), so no crop is
@@ -35,12 +36,13 @@ from . import gravity
 from .context import Face, ImageContext
 from .proposal import APPLY, Proposal
 
-VERSION = "geometry@4"
+VERSION = "geometry@5"
 MIN_ROLL, MAX_ROLL = 0.2, 8.0  # degrees (plan §4.5)
 WINDOW = 10.0  # degrees around horizontal and vertical that count as lines to straighten by
 BANDWIDTH = 0.15  # degrees, kernel of the lean histogram
 AGREE = 0.5  # degrees from the peak that count as agreeing
 MIN_SUPPORT = 0.3  # agreeing line length per kind of line, in frame diagonals, for an estimate
+CONFIRM_SUPPORT = 0.4  # horizontal line support (in diagonals) that GeoCalib may corroborate (ADR 0021)
 SINGLE_SUPPORT = 1.0  # agreeing length needed when only one kind of line gives an estimate
 STRONG_SUPPORT = 3.0  # agreeing length at which the line evidence is full
 AGREE_AXES = 0.5  # degrees within which horizontals and verticals agree
@@ -124,6 +126,12 @@ def _peak(lean: np.ndarray, weight: np.ndarray) -> tuple[float | None, float]:
     return float(np.average(lean[near], weights=weight[near])), float(weight[near].sum())
 
 
+def horizontal_peak(seg: np.ndarray, shape: tuple[int, ...]) -> tuple[float | None, float]:
+    """The horizontal line histogram peak's roll and agreeing length (in frame diagonals)."""
+    lean, weight, horizontal = leans(seg, shape)
+    return _peak(lean[horizontal], weight[horizontal])
+
+
 def estimate(gray: np.ndarray) -> tuple[float | None, float, str]:
     """(roll, agreeing line length in diagonals, which lines: "both", "horizontals", "verticals", "disagree" or
     "none") from a grayscale image."""
@@ -168,7 +176,9 @@ def gravity_estimate(ctx: ImageContext) -> gravity.Gravity | None:
 def propose(ctx: ImageContext) -> Proposal:
     assert ctx.before is not None, "the editor renders the photo as shot before the agents run"
     h, w = ctx.before.shape[:2]
-    roll, support, lines = estimate(gray_of(ctx.before))
+    gray = gray_of(ctx.before)
+    seg = segments(gray)
+    roll, support, lines = estimate_lines(seg, gray.shape)
     as_shot = {"geometry": {"rotate_deg": 0.0}}
     evidence: dict = {
         "roll": None if roll is None else round(roll, 3),
@@ -194,26 +204,44 @@ def propose(ctx: ImageContext) -> Proposal:
         reading = gravity_estimate(ctx)
         if reading is not None:
             evidence["gravity"] = reading.to_json()
-        if reading is None or reading.uncertainty > GEOCALIB_SURE:
-            why = {
-                "disagree": "level and plumb lines disagree",
-                "verticals": f"only vertical lines ({roll or 0.0:+.1f} degrees), which also lean when the camera tilts",
-            }.get(lines, "too few straight lines to judge")
-            if reading is not None:
-                why += f", and GeoCalib is unsure (±{reading.uncertainty:.1f} degrees)"
-            return Proposal(
-                VERSION,
-                {"geometry": {"rotate_deg": 0.0}},
-                0.0,
-                f"{why}: left as shot",
-                as_shot=as_shot,
-                evidence=evidence,
-                abstain=True,
-            )
-        roll = reading.turn
-        confidence = GEOCALIB_CONFIDENCE * portrait
-        evidence["source"] = "geocalib"
-        basis = f"by GeoCalib's reading of the camera's tilt (±{reading.uncertainty:.1f})"
+        if reading is not None and reading.uncertainty <= GEOCALIB_SURE:
+            roll = reading.turn
+            confidence = GEOCALIB_CONFIDENCE * portrait
+            evidence["source"] = "geocalib"
+            basis = f"by GeoCalib's reading of the camera's tilt (±{reading.uncertainty:.1f})"
+        else:
+            h_roll, h_support = horizontal_peak(seg, gray.shape) if lines == "none" else (None, 0.0)
+            if (
+                reading is not None
+                and reading.uncertainty <= GEOCALIB_CONFIRM
+                and h_roll is not None
+                and h_support >= CONFIRM_SUPPORT
+                and abs(reading.turn - h_roll) <= AGREE_AXES
+            ):
+                roll = h_roll
+                confidence = GEOCALIB_CONFIDENCE * portrait
+                evidence["roll"] = round(h_roll, 3)
+                evidence["support"] = round(h_support, 2)
+                evidence["lines"] = "horizontals"
+                basis = "to level the lines, as GeoCalib reads it too"
+            else:
+                why = {
+                    "disagree": "level and plumb lines disagree",
+                    "verticals": (
+                        f"only vertical lines ({roll or 0.0:+.1f} degrees), which also lean when the camera tilts"
+                    ),
+                }.get(lines, "too few straight lines to judge")
+                if reading is not None:
+                    why += f", and GeoCalib is unsure (±{reading.uncertainty:.1f} degrees)"
+                return Proposal(
+                    VERSION,
+                    {"geometry": {"rotate_deg": 0.0}},
+                    0.0,
+                    f"{why}: left as shot",
+                    as_shot=as_shot,
+                    evidence=evidence,
+                    abstain=True,
+                )
     flags = []
     if abs(roll) < MIN_ROLL:
         return Proposal(

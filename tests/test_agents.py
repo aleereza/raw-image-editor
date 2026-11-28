@@ -361,7 +361,7 @@ def test_geocalib_turns_a_photo_without_lines(monkeypatch):
     ctx.before = np.full((800, 1200, 3), 0.2, dtype=np.float32)  # no lines at all
     monkeypatch.setattr(geometry, "gravity_estimate", lambda ctx: gravity.Gravity(1.4, 0.6, 2.0, 2340.0))
     p = geometry.propose(ctx)
-    assert p.agent == "geometry@4" and p.evidence["lines"] == "none" and p.evidence["source"] == "geocalib"
+    assert p.agent == "geometry@5" and p.evidence["lines"] == "none" and p.evidence["source"] == "geocalib"
     assert p.params == {"geometry": {"rotate_deg": 1.4}}
     assert p.band == "apply" and not p.route().review  # applied automatically (ADR 0017)
     ctx.faces = [Face(box=(0.35, 0.3, 0.3, 0.4), score=0.95, confirmed=True, cut_off=False)]
@@ -388,6 +388,26 @@ def test_geocalib_confirms_a_cautious_roll_from_level_lines(monkeypatch):
     assert geometry.propose(ctx).band != "apply"
     monkeypatch.setattr(geometry, "gravity_estimate", lambda ctx: gravity.Gravity(-1.0, 0.5, 0.0, None))
     assert geometry.propose(ctx).band != "apply"  # disagreeing: still cautious
+
+
+def test_geocalib_confirms_moderate_horizontal_lines_in_a_portrait(monkeypatch):
+    """A portrait frame with 0.4..1.0 diagonals of horizontal lines is confirmed when GeoCalib agrees (ADR 0021)."""
+    grid = np.full((1200, 800), 160, dtype=np.uint8)
+    cv2.line(grid, (50, 600), (750, 600), 30, 3)  # one full-width horizontal line (~0.49 diagonals in portrait)
+    turned = cv2.warpAffine(grid, cv2.getRotationMatrix2D((400, 600), -3.0, 1.0), (800, 1200), borderValue=160)
+    ctx = ImageContext(name="p.NEF", path=None, meta={})  # type: ignore[arg-type]
+    ctx.before = cs.decode_srgb(np.repeat(turned[..., None], 3, axis=2) / 255.0).astype(np.float32)
+    assert geometry.estimate(turned)[2] == "none"  # below SINGLE_SUPPORT (1.0) on its own
+    monkeypatch.setattr(geometry, "gravity_estimate", lambda ctx: None)
+    assert geometry.propose(ctx).abstain  # without GeoCalib it still abstains
+    monkeypatch.setattr(geometry, "gravity_estimate", lambda ctx: gravity.Gravity(3.0, 2.6, 0.0, None))
+    confirmed = geometry.propose(ctx)
+    assert confirmed.band == "apply" and confirmed.evidence["lines"] == "horizontals"
+    assert confirmed.params["geometry"]["rotate_deg"] == pytest.approx(3.0, abs=0.2)
+    monkeypatch.setattr(geometry, "gravity_estimate", lambda ctx: gravity.Gravity(1.0, 2.6, 0.0, None))
+    assert geometry.propose(ctx).abstain  # disagreeing GeoCalib: still abstains
+    monkeypatch.setattr(geometry, "gravity_estimate", lambda ctx: gravity.Gravity(3.0, 3.8, 0.0, None))
+    assert geometry.propose(ctx).abstain  # above GEOCALIB_CONFIRM: still abstains
 
 
 def test_geocalib_takes_the_gpu_only_with_room_to_spare(monkeypatch):
