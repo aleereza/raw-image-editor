@@ -4,7 +4,7 @@ An AI-assisted RAW photo workflow for a Nikon D7100 (NEF).
 
 The machine does the technical edits: white balance, exposure and tone, color, straightening, lens corrections, and focus/blur checks. You make the human calls: which moment, which smile, which frame. Claude, through Claude Code on your own account, suggests the best frame in each burst and helps refine the edits.
 
-**Status:** Phase 0 (foundations and spikes), Phase 1 (culling), and Phase 2 (edit agents, review, looks, export) are built on `master`. Phase 3 (stdio MCP server, headless Claude Code passes, taste notes and `/taste.html`) is built on branch `phase-3`. [PROJECT_STATUS.md](PROJECT_STATUS.md) says what is built.
+**Status:** Phase 0 (foundations and spikes), Phase 1 (culling), Phase 2 (edit agents, review, looks, export), and Phase 3 (stdio MCP server, headless Claude Code passes, taste notes and `/taste.html`) are built on `master`. [PROJECT_STATUS.md](PROJECT_STATUS.md) says what is built.
 
 - [Implementation plan](IMPLEMENTATION_PLAN.md): architecture, agents, safety, UI, evaluation, roadmap, and the decisions so far.
 - [Architecture decision records](docs/adr/README.md): what the Phase 0 spikes measured and decided.

@@ -4,9 +4,9 @@ Last updated: 2026-11-28
 
 The state of the code. Notes about one installation, such as its photo drive and sample set, belong in the Git-ignored `local/` folder.
 
-## Phase 3: Claude passes, MCP server and taste notes (built on `phase-3`)
+## Phase 3: Claude passes, MCP server and taste notes (built, merged into master)
 
-Phase 3 (plan §5, §4.11, §4.12, §6.6, §10; ADR 0022) is built on branch `phase-3` (worktree `.worktrees/phase-3`) and waits for live runs on a real shoot to measure Claude plan usage, burst-pick agreement, and override reduction. The first run of this code moves the catalog to schema 3 (migration `0003_phase3.sql`), so an older checkout cannot open it afterwards.
+Phase 3 (plan §5, §4.11, §4.12, §6.6, §10; ADR 0022) was built on branch `phase-3` and merged into `master` on 2026-11-28. The first run of this code moves the catalog to schema 3 (migration `0003_phase3.sql`), so an older checkout cannot open it afterwards.
 
 - **Manual triggers for now (ADR 0022):** `rie open` and `rie edit` stay local by default until plan usage is measured on a real shoot; pass `--claude` on either, run `rie claude ...`, or click the buttons in the UI (`Claude bursts`, `Claude polish`, `Draft taste notes`, `Ask Claude` in Look Lab). `[claude].enabled` in `config.toml` and per-folder `folders.claude` toggles gate every pass and MCP call.
 - **MCP server (`rie mcp`, `src/rie/mcp/`):** non-destructive stdio server on the official MCP Python SDK (`mcp>=2.3,<3`, now in `[project].dependencies`). Exposes `list_folders`, `list_photos`, `list_bursts`, `get_group_sheet`, `suggest_frames`, `get_image`, `get_preview`, `crop_zoom`, `propose_edit` (by `image_ids` or `scene_id`), `render`, `get_taste_notes`, `propose_taste_note`, `list_disagreements` and `propose_look_variations`. Works interactively from Claude Code ("ask anything") and scoped (`--pass cull|edit|taste|look`) for headless runs. No tool can delete, move, rename or touch photo folders; host paths and GPS metadata are stripped.
@@ -20,8 +20,9 @@ Phase 3 (plan §5, §4.11, §4.12, §6.6, §10; ADR 0022) is built on branch `ph
 - **UI updates:**
   - **Separate Taste page (`/taste.html`):** "Tell the app" quick note box, inline-editable pending Claude `taste_proposals` (approve into `<data>/taste.md` or dismiss), direct `taste.md` editor, trust-dial switches and personal model versions/rollback, folder-by-folder agreement and Claude vs. local edit override table, and recent Claude runs.
   - **Folders, Cull & Compare:** top-bar `Taste` link with pending proposal badge; per-folder Claude toggle checkbox; `Claude bursts` / `Resume Claude bursts` button; `★ Claude` badge and reason banner in burst compare; `A` accepts Claude's pick (falling back to local rank 1).
-  - **Review & Look Lab:** `Claude polish` / `Resume Claude polish` button, Claude chips alongside local agents, one-key recipe undo (`Ctrl+Z` / `undo recipe`), and a "Describe a look for Claude" bar in Look Lab.
-- **Limits:** not yet run on a real shoot, so burst-pick agreement, edit override reduction and actual Claude plan usage share remain to be measured; interactive `propose_edit` via MCP does not automatically re-render unless Claude calls `render` (by design, so batching scene edits renders once).
+  - **Review & Look Lab:** `Claude polish` / `Resume Claude polish` button, a `Claude N` filter button and blue `Claude` strip badges for adjusted photos, Claude chips showing applied deltas and rationale alongside local agents, one-key recipe undo (`Ctrl+Z` / `undo recipe`), a background-job progress bar, and a "Describe a look for Claude" bar in Look Lab.
+- **First real-shoot measurement (`edit@1`, 54 kept photos on `claude-opus-5-5`):** 3 m 52 s across 9 chunks of 6 photos (4.3 s/photo); 5-hour plan window 38 % → 46 % (+8 %), 7-day window 5 % → 6 % (+1 %), ~$1.38 API-equivalent (~2.6¢/photo); 51 photos left untouched and 3 adjusted (flash highlight rescue and conservative white balance completion).
+- **Limits:** burst-pick agreement (`rie claude cull`) and A/B edit override reduction on the golden set remain to be measured; interactive `propose_edit` via MCP does not automatically re-render unless Claude calls `render` (by design, so batching scene edits renders once).
 
 ## Phase 2: edit agents (built, merged into master)
 

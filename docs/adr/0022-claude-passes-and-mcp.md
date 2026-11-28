@@ -36,9 +36,17 @@ Phase 0 validated running Claude Code headless (`claude -p`) against a stdio MCP
 - Implemented as a third Vite entry (`/taste.html`), matching `/review.html` (ADR 0015), linked from the top bar of Folders, Culling and Review.
 - Combines the "Tell the app" quick note box, pending Claude `taste_proposals` (editable inline before approval), direct editing of `<data>/taste.md`, trust-dial switches and personal model versions/rollback, folder-by-folder culling and Claude A/B override agreement, and recent `claude_runs` with API-equivalent cost and rate-limit logs.
 
+## Live measurement (first real shoot)
+
+Measured on the reference machine (Ryzen 7 3700X, 32 GB, GTX 1650) on a culled 54-photo shoot (`claude-opus-5-5`, `edit@1`, 9 chunks of 6 photos, triggered manually from Review):
+
+- **Wall time:** 3 m 52 s (4.3 s per photo, including MCP preview generation and RawTherapee re-renders for modified frames).
+- **Plan usage:** 5-hour window moved from 38 % to 46 % (+8 %), 7-day window from 5 % to 6 % (+1 %), API-equivalent cost $1.38 (~2.6¢ per photo).
+- **Edits:** 51 of 54 photos left untouched; 3 photos adjusted and re-rendered (one flash-clipped face pulled −0.15 EV with +20 highlight compression; two conservative white-balance frames finished to their scene temperature).
+
 ## Consequences for the plan
 
-- **Plan §5 / §10 deviation (owner decision):** automatic triggering of Claude passes inside `rie open` and after Done culling is deferred until real-shoot plan usage is measured; manual CLI flags (`--claude`, `rie claude ...`) and UI buttons drive the passes in the meantime.
+- **Plan §5 / §10 deviation (owner decision):** automatic triggering of Claude passes inside `rie open` and after Done culling is deferred until culling and editing plan usage are weighed across several shoots; manual CLI flags (`--claude`, `rie claude ...`) and UI buttons drive the passes in the meantime.
 - **Plan §6 deviation (owner decision):** Taste is a separate `/taste.html` page rather than a tab inside the culling Svelte app.
 - **Schema bump:** the first run migrates `catalog.db` to schema 3 (`0003_phase3.sql`), so older checkouts cannot open it afterwards.
-- **Not measured yet:** real-shoot burst-pick agreement, edit-pass override reduction (A/B on the golden set), and actual plan usage percentage on a 400-frame shoot wait for a live run on the owner's account.
+- **Still to measure:** real-shoot burst-pick agreement (`rie claude cull`) and edit-pass override reduction (A/B on the golden set).
