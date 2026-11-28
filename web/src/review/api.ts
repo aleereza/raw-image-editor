@@ -3,9 +3,11 @@
 export type Params = Record<string, Record<string, unknown>>;
 
 export interface Proposal {
+  id?: number;
   agent: string;
   params: Params;
   applied: Params;
+  deltas?: Params;
   confidence: number;
   band: "apply" | "conservative" | "as_shot" | "abstained" | "locked";
   why: string;
@@ -31,6 +33,7 @@ export interface Edit {
   has_before: boolean;
   has_after: boolean;
   version: number;
+  can_undo?: boolean;
   params: Params;
   provenance: Record<string, { source?: string; locked?: boolean; why?: string; confidence?: number; band?: string }>;
   proposals: Proposal[];
@@ -51,7 +54,9 @@ export interface LookDef {
 }
 
 export interface FolderEdits {
-  folder: { id: number; name: string; available: boolean };
+  folder: { id: number; name: string; available: boolean; claude?: boolean };
+  claude_enabled?: boolean;
+  claude_runs?: Record<string, { id: number; state: string; items_done: number; items_total: number; error: string | null }>;
   edits: Edit[];
   looks: LookDef[];
   exports: { count: number; last: string | null };
@@ -105,12 +110,21 @@ export const reviewApi = {
   nudge: (id: number, kind: string, steps: number) => request<Edit>("POST", `/api/photos/${id}/nudge`, { kind, steps }),
   reset: (id: number, group: string) => request<Edit>("POST", `/api/photos/${id}/reset`, { group }),
   accept: (id: number, group: string) => request<Edit>("POST", `/api/photos/${id}/accept`, { group }),
+  undo: (id: number, version?: number) => request<Edit>("POST", `/api/photos/${id}/undo`, { version: version ?? null }),
   lock: (id: number, key: string, locked: boolean) => request<Edit>("POST", `/api/photos/${id}/lock`, { key, locked }),
   reviewed: (id: number, reviewed: boolean) => request<Edit>("POST", `/api/photos/${id}/reviewed`, { reviewed }),
   scene: (id: number, groups: string[]) =>
     request<{ changed: number[]; photo: Edit }>("POST", `/api/photos/${id}/scene`, { groups }),
   lookLab: (id: number, look: LookDef | null, round: number) =>
     request<{ round: number; variations: Variation[] }>("POST", `/api/photos/${id}/looklab`, { look, round }),
+  claudeLookLab: (id: number, description: string, force = false) =>
+    request<{ round: number; description: string; variations: Variation[]; cached: boolean }>(
+      "POST",
+      `/api/photos/${id}/looklab/claude`,
+      { description, force },
+    ),
+  claudeEdit: (folder: number, force = false) =>
+    request<Job>("POST", `/api/folders/${folder}/claude/edit`, { force }),
   saveLook: (name: string, look: LookDef, description: string) =>
     request<LookDef>("POST", "/api/looks", { name, look, description }),
   useLook: (id: number, look: string, scene: boolean) =>

@@ -20,7 +20,15 @@ export interface Photo {
   decision: Decision;
   owner_reason: string | null;
   scene: number | null;
-  burst: { id: number | null; size: number; rank: number; position: number; best: number | null; issues: string[] };
+  burst: {
+    id: number | null;
+    size: number;
+    rank: number;
+    position: number;
+    best: number | null;
+    issues: string[];
+    claude?: { best: number | null; is_best: boolean; reject: boolean; reason: string; source: string } | null;
+  };
   focus: { verdict: string | null; blur: number | null; subject: string | null; reason: string | null };
   faces: number;
   closed: number;
@@ -45,6 +53,7 @@ export interface Folder {
   opened_at: string;
   analyzed_at: string | null;
   culled_at: string | null;
+  claude?: boolean;
 }
 
 export interface FolderDetail {
@@ -67,6 +76,8 @@ export interface FolderDetail {
   trust: Record<string, "suggest" | "automatic">;
   proposals: { kind: string; agreement: number; photos: number; folders: number }[];
   model: { id: number; agreement: number; baseline: number; n_train: number } | null;
+  claude?: boolean;
+  claude_runs?: Record<string, { id: number; state: string; items_done: number; items_total: number; error: string | null }>;
 }
 
 export interface Status {
@@ -75,6 +86,8 @@ export interface Status {
   trash_autoempty: string[];
   face_models: boolean;
   photos_root: string | null;
+  claude?: { enabled: boolean; model: string };
+  pending_taste_proposals?: number;
 }
 
 export interface Face {
@@ -188,6 +201,10 @@ export const api = {
     ),
   restoreFolder: (id: number) => request<{ restored: number }>("POST", `/api/folders/${id}/restore`),
   setTrust: (kind: string, mode: string) => request<{ modes: Record<string, string> }>("POST", "/api/trust", { kind, mode }),
+  setFolderClaude: (id: number, enabled: boolean) =>
+    request<{ folder_id: number; claude: boolean }>("PATCH", `/api/folders/${id}/claude`, { enabled }),
+  claudeCull: (id: number, force = false) =>
+    request<Job>("POST", `/api/folders/${id}/claude/cull`, { force }),
 };
 
 export const urls = {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, onReachability, type Photo } from "./lib/api";
+  import { api, onReachability, type Job, type Photo } from "./lib/api";
+  import { subscribeJobs } from "./lib/events";
   import { startTiming, isDecoded, load } from "./lib/images";
   import { urls } from "./lib/api";
   import {
@@ -362,7 +363,8 @@
     },
     acceptPick: () => {
       if (!current) return;
-      const best = frames.find((p) => p.burst.rank === 1);
+      const claudeBest = frames.find((p) => p.burst.claude?.is_best);
+      const best = claudeBest ?? frames.find((p) => p.burst.rank === 1);
       if (frames.length > 1 && best) pick(best);
       else say("not a burst: nothing to accept");
     },
@@ -454,23 +456,26 @@
   onMount(() => {
     api.status().then((s) => (ui.status = s)).catch(() => undefined);
     const timer = setInterval(() => api.status().then((s) => (ui.status = s)).catch(() => undefined), 15000);
-    const events = new EventSource("/api/events");
     let finished = new Set<number>();
-    events.onerror = () => (ui.offline = true); // the browser keeps retrying on its own
-    events.onopen = () => (ui.offline = false);
-    events.onmessage = (message) => {
-      const data = JSON.parse(message.data);
-      ui.jobs = data.jobs;
-      for (const job of ui.jobs) {
-        if (job.state === "done" && !finished.has(job.id)) {
-          finished.add(job.id);
-          if (job.folder_id !== null && job.folder_id === ui.folderId) {
-            refreshFolder();
-            say("analysis done: the app's calls now use focus, faces and bursts");
+    const stopEvents = subscribeJobs({
+      onReachable: (ok) => (ui.offline = !ok),
+      onJobs: (jobs) => {
+        ui.jobs = jobs as Job[];
+        for (const job of ui.jobs) {
+          if (job.state === "done" && !finished.has(job.id)) {
+            finished.add(job.id);
+            if (job.folder_id !== null && job.folder_id === ui.folderId) {
+              refreshFolder();
+              say(
+                job.kind === "claude_cull"
+                  ? job.message || "Claude burst suggestions updated"
+                  : "analysis done: the app's calls now use focus, faces and bursts",
+              );
+            }
           }
         }
-      }
-    };
+      },
+    });
     const fromHash = () => {
       const folder = Number(new URLSearchParams(location.hash.slice(1)).get("folder"));
       // another folder, or this one again after going back to the folders page (Forward)
@@ -480,7 +485,7 @@
     window.addEventListener("hashchange", fromHash);
     return () => {
       clearInterval(timer);
-      events.close();
+      stopEvents();
       finished = new Set();
       window.removeEventListener("hashchange", fromHash);
     };
@@ -509,6 +514,18 @@
   });
 
   const running = $derived(ui.jobs.filter((j) => j.state === "running" || j.state === "queued"));
+  const claudeCullPaused = $derived(ui.folder?.claude_runs?.cull?.state === "paused");
+  const claudeAllowed = $derived((ui.status?.claude?.enabled ?? true) && (ui.folder?.claude ?? true));
+
+  async function runClaudeCull() {
+    if (ui.folderId === null) return;
+    try {
+      await api.claudeCull(ui.folderId, false);
+      say("Claude burst pass queued…");
+    } catch (error) {
+      say((error as Error).message, 8000);
+    }
+  }
   let tick = $state(0);
   $effect(() => {
     if (!ui.debug) return;
@@ -553,11 +570,23 @@
       </nav>
       <span class="spacer"></span>
       {#if ui.folder.culled_at}<span class="badge keep">culled</span>{/if}
+      {#if hasBursts}
+        <button
+          onclick={runClaudeCull}
+          disabled={!claudeAllowed || running.some((j) => j.kind === "claude_cull")}
+          title={claudeAllowed ? "Ask Claude to suggest the best frame for each burst (manual trigger)" : "Claude is turned off for this folder or in config.toml"}
+        >
+          {claudeCullPaused ? "Resume Claude bursts" : "Claude bursts"}
+        </button>
+      {/if}
       {#if !ui.panel}<button onclick={() => setPanel(true)} title="Show the action panel">Actions</button>{/if}
       <button class="primary" onclick={() => (ui.done = true)} disabled={!ui.folder.available}>Done culling</button>
     {:else}
       <span class="spacer"></span>
     {/if}
+    <a class="nav-link" href="/taste.html" title="Edit taste notes, Claude proposals, trust dial and agreement">
+      Taste{#if ui.status?.pending_taste_proposals} <span class="badge warn">{ui.status.pending_taste_proposals}</span>{/if}
+    </a>
     {#each running as job}
       <span class="job" title={job.path}>{job.step || "queued"} {job.total ? `${job.done}/${job.total}` : ""}</span>
     {/each}
@@ -670,6 +699,7 @@
   .job { color: var(--warn); font-size: 12px; }
   .drive { font-size: 12px; color: var(--muted); }
   .drive.bad { color: var(--reject); }
+  .nav-link { color: var(--accent); text-decoration: none; font-size: 13px; display: inline-flex; align-items: center; gap: 4px; }
   .body { display: flex; flex: 1 1 auto; min-height: 0; }
   main { position: relative; overflow: hidden; min-width: 0; flex: 1 1 auto; }
   footer {

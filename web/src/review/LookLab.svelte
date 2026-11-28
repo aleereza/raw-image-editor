@@ -4,9 +4,10 @@
   // or its whole scene.
   import { reviewApi, reviewUrls, type Edit, type LookDef, type Variation } from "./api";
 
-  let { photo, looks, onclose, onchanged }: {
+  let { photo, looks, claudeAllowed = true, onclose, onchanged }: {
     photo: Edit;
     looks: LookDef[];
+    claudeAllowed?: boolean;
     onclose: () => void;
     onchanged: (message: string) => void;
   } = $props();
@@ -17,6 +18,24 @@
   let busy = $state(false);
   let error = $state("");
   let name = $state("");
+  let description = $state("");
+
+  async function askClaude(event: SubmitEvent) {
+    event.preventDefault();
+    if (!description.trim()) return;
+    busy = true;
+    error = "";
+    try {
+      const result = await reviewApi.claudeLookLab(photo.id, description.trim());
+      variations = result.variations;
+      round = 1;
+      base = result.variations[0]?.look ?? base;
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
 
   async function load(look: LookDef | null, r: number) {
     busy = true;
@@ -80,6 +99,17 @@
     <span class="muted">Pick the one you like best; the next round narrows in around it.</span>
     <button onclick={onclose}>Close <kbd>Esc</kbd></button>
   </header>
+  <form class="claude-look" onsubmit={askClaude}>
+    <input
+      type="text"
+      bind:value={description}
+      placeholder="Describe a look for Claude, e.g. soft, warm, slightly faded for baby portraits"
+      disabled={busy || !claudeAllowed}
+    />
+    <button disabled={busy || !claudeAllowed || !description.trim()} title="Ask Claude to generate 4 look variations from your description">
+      Ask Claude
+    </button>
+  </form>
   {#if error}<p class="error">{error}</p>{/if}
   {#if busy && !variations.length}<p class="muted">Rendering the variations…</p>{/if}
   <div class="grid" class:busy>
@@ -114,4 +144,6 @@
   .variation img { width: 100%; height: auto; border-radius: 4px; }
   .error { color: var(--reject); }
   .sep { flex: 1; }
+  .claude-look { display: flex; gap: 8px; align-items: center; }
+  .claude-look input { flex: 1; }
 </style>

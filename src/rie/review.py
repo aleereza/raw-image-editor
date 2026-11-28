@@ -161,22 +161,33 @@ def edits_of_folder(conn: sqlite3.Connection, folder_id: int) -> list[dict[str, 
     ).fetchall()
     proposals: dict[int, list[dict[str, Any]]] = {}
     for p in conn.execute(
-        "SELECT p.image_id, p.agent, p.params, p.applied, p.confidence, p.band, p.rationale, p.flags FROM proposals p "
-        "JOIN edits e ON e.image_id = p.image_id AND e.run_id = p.run_id JOIN images i ON i.id = p.image_id "
-        "WHERE i.folder_id = ? ORDER BY p.id",
+        "SELECT p.id, p.image_id, p.agent, p.params, p.applied, p.confidence, p.band, p.rationale, p.evidence, p.flags "
+        "FROM proposals p JOIN edits e ON e.image_id = p.image_id "
+        "AND (p.run_id = e.run_id OR (p.run_id IS NULL AND p.agent LIKE 'claude:%')) "
+        "JOIN images i ON i.id = p.image_id WHERE i.folder_id = ? ORDER BY p.id",
         (folder_id,),
     ):
-        proposals.setdefault(p["image_id"], []).append(
-            {
-                "agent": p["agent"],
-                "params": catalog.loads(p["params"], {}),
-                "applied": catalog.loads(p["applied"], {}),
-                "confidence": round(p["confidence"], 3),
-                "band": p["band"],
-                "why": p["rationale"],
-                "flags": catalog.loads(p["flags"], []),
-            }
-        )
+        evidence = catalog.loads(p["evidence"], {}) or {}
+        item: dict[str, Any] = {
+            "id": int(p["id"]),
+            "agent": p["agent"],
+            "params": catalog.loads(p["params"], {}),
+            "applied": catalog.loads(p["applied"], {}),
+            "confidence": round(p["confidence"], 3),
+            "band": p["band"],
+            "why": p["rationale"],
+            "flags": catalog.loads(p["flags"], []),
+        }
+        if isinstance(evidence.get("deltas"), dict):
+            item["deltas"] = evidence["deltas"]
+        proposals.setdefault(p["image_id"], []).append(item)
+    history_counts = dict(
+        conn.execute(
+            "SELECT h.image_id, COUNT(*) FROM recipe_history h JOIN images i ON i.id = h.image_id "
+            "WHERE i.folder_id = ? GROUP BY h.image_id",
+            (folder_id,),
+        ).fetchall()
+    )
     out = []
     for r in rows:
         recipe = catalog.loads(r["recipe"], {}) or {}
@@ -194,6 +205,7 @@ def edits_of_folder(conn: sqlite3.Connection, folder_id: int) -> list[dict[str, 
                 "has_before": bool(r["before"]) and Path(r["before"]).is_file(),
                 "has_after": bool(r["after"]) and Path(r["after"]).is_file(),
                 "version": r["version"],
+                "can_undo": int(history_counts.get(r["id"], 0)) > 1,
                 "params": recipe.get("params", {}),
                 "provenance": recipe.get("provenance", {}),
                 "proposals": proposals.get(r["id"], []),

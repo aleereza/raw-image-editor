@@ -4,6 +4,7 @@
   import { fileSize, loadFolder, say, ui } from "../lib/state.svelte";
 
   let folders = $state<Folder[]>([]);
+  let loadingFolders = $state(true);
   let browse = $state<Browse | null>(null);
   let browseError = $state("");
   let path = $state("");
@@ -14,6 +15,8 @@
       folders = await api.folders();
     } catch (error) {
       say((error as Error).message);
+    } finally {
+      loadingFolders = false;
     }
   }
 
@@ -66,6 +69,16 @@
       const result = await api.restoreFolder(folder.id);
       say(`restored ${result.restored} files`);
       await refresh();
+    } catch (error) {
+      say((error as Error).message, 8000);
+    }
+  }
+
+  async function toggleClaude(folder: Folder, enabled: boolean) {
+    try {
+      await api.setFolderClaude(folder.id, enabled);
+      folder.claude = enabled;
+      say(`Claude ${enabled ? "enabled" : "turned off"} for ${folder.name}`);
     } catch (error) {
       say((error as Error).message, 8000);
     }
@@ -130,7 +143,7 @@
   <h2>Opened folders</h2>
   <table>
     <thead>
-      <tr><th>Folder</th><th>Photos</th><th>Analysed</th><th>Culled</th><th>In the trash</th><th></th></tr>
+      <tr><th>Folder</th><th>Photos</th><th>Analysed</th><th>Culled</th><th>Claude</th><th>In the trash</th><th></th></tr>
     </thead>
     <tbody>
       {#each folders as folder (folder.id)}
@@ -142,6 +155,15 @@
           <td>{folder.photos}</td>
           <td>{folder.analyzed_at ? "yes" : "…"}</td>
           <td>{folder.culled_at ? folder.culled_at.slice(0, 10) : ""}</td>
+          <td>
+            <label class="claude-toggle" title="Allow Claude passes and MCP access for this folder">
+              <input
+                type="checkbox"
+                checked={folder.claude ?? true}
+                onchange={(event) => toggleClaude(folder, (event.currentTarget as HTMLInputElement).checked)}
+              />
+            </label>
+          </td>
           <td>{folder.in_trash || ""}</td>
           <td>
             {#if folder.in_trash}<button onclick={() => restore(folder)}>Restore rejects</button>{/if}
@@ -149,7 +171,7 @@
           </td>
         </tr>
       {:else}
-        <tr><td colspan="6" class="muted">None yet: open one above.</td></tr>
+        <tr><td colspan="7" class="muted">{loadingFolders ? "Loading opened folders…" : "None yet: open one above."}</td></tr>
       {/each}
     </tbody>
   </table>

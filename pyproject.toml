@@ -29,6 +29,8 @@ dependencies = [
   # room and the CPU otherwise; kornia resizes images for GeoCalib.
   "torch==2.15.*",
   "kornia>=0.9,<0.10",
+  # Phase 3: stdio MCP server for Claude Code passes and interactive sessions (ADR 0006).
+  "mcp>=2.3,<3",
 ]
 
 [dependency-groups]
