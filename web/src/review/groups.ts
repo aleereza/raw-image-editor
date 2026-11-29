@@ -1,7 +1,7 @@
 // The recipe's seven parameter groups as the review page's tabs (ADR 0023): what a tab says about a photo's edit (its
 // values, who set them, the agent's verdict, Claude's changes and why the photo needs a look) and which of the owner's
 // actions it offers. Nothing here changes a recipe; every change goes through the review API.
-import type { Edit, Proposal } from "./api";
+import type { Edit, HistoryGroup, Proposal } from "./api";
 
 export type Group = "white_balance" | "exposure" | "tone" | "color" | "geometry" | "lens" | "detail";
 export type Nudge = "warmth" | "ev" | "rotate";
@@ -60,6 +60,7 @@ export interface PanelActions {
   lab: () => void;
   rawtherapee: () => void;
   undo: () => void;
+  restore: (version: number) => void; // go back to a version of the history
   seen: () => void;
 }
 
@@ -243,6 +244,79 @@ export function valueLines(g: Group, p: Record<string, unknown>): string[] {
       return out;
     }
   }
+}
+
+// --- the recipe's history (ADR 0024) ---
+
+const KEY_WORDS: Record<string, string> = {
+  as_shot: "as shot",
+  temperature_k: "temperature",
+  ev: "EV",
+  highlight_compression: "highlights",
+  highlight_threshold: "highlight threshold",
+  protect_skin: "skin protection",
+  curve_mode: "curve mode",
+  match_camera: "camera match",
+  rotate_deg: "turn",
+  profile: "lens profile",
+  ca: "chromatic aberration",
+  demosaic: "demosaicing",
+  nr_luma: "luma noise reduction",
+  nr_chroma: "chroma noise reduction",
+};
+export const keyWord = (name: string): string => KEY_WORDS[name] ?? name.replace(/_/g, " ");
+
+export const groupLabel = (g: string): string => (isGroup(g) ? tabOf(g).label : g.replace(/_/g, " "));
+
+/** A version's groups in the order of the tabs. */
+export function inTabOrder(groups: HistoryGroup[]): HistoryGroup[] {
+  const at = (g: string) => (isGroup(g) ? TABS.findIndex((t) => t.id === g) : TABS.length);
+  return [...groups].sort((a, b) => at(a.group) - at(b.group));
+}
+
+/**
+ * What a version changed in a group, in words: the lines `valueLines` gives before and after, without the ones that
+ * stayed. When the version only added or only dropped lines, both sides show whole, so that nothing reads as replaced.
+ * A change no line shows (a curve's points, a turn of 0° set where none was) is named after the values as they are.
+ * The first version says its values.
+ */
+export function changeText(c: HistoryGroup): string {
+  if (!c.values.length) return "";
+  const verb = c.values.every((v) => v.old === null) ? "set" : c.values.every((v) => v.new === null) ? "removed" : "changed";
+  const named = `${c.values.map((v) => keyWord(v.name)).join(", ")} ${verb}`;
+  if (!isGroup(c.group)) return named;
+  const after = valueLines(c.group, c.new);
+  if (c.old === null) return after.join(" · ") || named;
+  const before = valueLines(c.group, c.old);
+  const gone = before.filter((line) => !after.includes(line));
+  const added = after.filter((line) => !before.includes(line));
+  if (!gone.length && !added.length) return after.length ? `${after.join(" · ")} (${named})` : named;
+  if (!gone.length || !added.length) return `${before.join(" · ") || "none"} → ${after.join(" · ") || "none"}`;
+  return `${gone.join(" · ")} → ${added.join(" · ")}`;
+}
+
+/** The locks a version changed in a group: the whole group, or the values named. */
+export function lockText(c: HistoryGroup): string {
+  const all = Object.keys(c.new).length;
+  const say = (names: string[], word: string) =>
+    !names.length ? "" : names.length === all ? word : `${word} ${names.map(keyWord).join(", ")}`;
+  return [say(c.locked, "🔒 locked"), say(c.unlocked, "unlocked")].filter(Boolean).join(" · ");
+}
+
+/** A group's line in a version: what changed and what it locked, and "(QA)" when QA's adjustment made the change. */
+export function changeLine(c: HistoryGroup): string {
+  const qa = c.values.some((v) => v.source?.startsWith("qa:")) ? " (QA)" : "";
+  return [changeText(c), lockText(c)].filter(Boolean).join(" · ") + qa;
+}
+
+/** When a version was made, in the browser's time zone: the time today, else the date and the time. */
+export function whenText(at: string, now: Date = new Date()): string {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return at;
+  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return time;
+  const year = d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" as const };
+  return `${d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...year })}, ${time}`;
 }
 
 /** Claude's change to one group: the deltas it asked for, and the values they gave. */

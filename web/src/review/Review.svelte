@@ -10,24 +10,11 @@
   import { TABS, isGroup, keysOf, suggested, tabOf, valueLines, type Group, type PanelActions } from "./groups";
   import LookLab from "./LookLab.svelte";
   import ReviewHelp from "./ReviewHelp.svelte";
+  import { remember, stored } from "./storage";
 
-  // The browser remembers the open tab and whether the panel shows; storage may be blocked (a private window).
+  // The browser remembers the open tab and whether the panel shows.
   const TAB_KEY = "raw-image-editor.review-tab";
   const PANEL_KEY = "raw-image-editor.review-panel";
-  function stored(key: string): string | null {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  }
-  function remember(key: string, value: string) {
-    try {
-      localStorage.setItem(key, value);
-    } catch {
-      // not remembered; it still applies until the page reloads
-    }
-  }
 
   let folderId = $state<number | null>(null);
   let data = $state<FolderEdits | null>(null);
@@ -396,6 +383,21 @@
     });
   }
 
+  // Going back to a version of the history (ADR 0024) stores that recipe again as a new version, so nothing is lost.
+  // A nudge still waiting to be sent goes first, so it does not land on the restored recipe.
+  async function restoreVersion(version: number) {
+    if (pendingFor !== null) await flushNow();
+    const e = current;
+    if (!e) return;
+    run(() => reviewApi.undo(e.id, version), (updated) => {
+      replace(updated);
+      message =
+        updated.version === e.version
+          ? `The recipe is already the same as v${version}.`
+          : `Back to v${version}'s recipe (now v${updated.version}).`;
+    });
+  }
+
   function startExport() {
     if (folderId === null) return;
     run(() => reviewApi.exportFolder(folderId!), () => (message = "Exporting full-size JPEGs into jpg/…"));
@@ -471,6 +473,7 @@
     lab: () => (lab = !!current),
     rawtherapee: openRawTherapee,
     undo: undoLast,
+    restore: (version) => void restoreVersion(version),
     seen: markReviewed,
   };
 

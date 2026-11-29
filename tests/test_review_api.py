@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from rie import catalog, config, review
 from rie.api.app import create_app
+from rie.assistant import edits as claude_edits
 from rie.engine.recipe import SCHEMA
 
 
@@ -147,3 +148,102 @@ def test_looks_are_saved_in_versions(env):
     used = client.post(f"/api/photos/{images[0]}/look", json={"look": "indoor-family@1", "scene": False}).json()
     assert used["photo"]["look"] == "indoor-family@1"
     assert used["photo"]["params"]["tone"]["contrast"] == 8
+
+
+def test_the_history_says_who_made_each_version_and_what_it_changed(env):
+    _cfg, _conn, client, _folder, images = env
+    photo = images[0]
+    client.post(f"/api/photos/{photo}/nudge", json={"kind": "ev", "steps": -2})  # v2: +0.4 → +0.1 EV, locked
+    client.post(f"/api/photos/{photo}/lock", json={"key": "exposure.ev", "locked": False})  # v3
+    client.post(f"/api/photos/{photo}/reset", json={"group": "exposure"})  # v4: as shot, locked
+    data = client.get(f"/api/photos/{photo}/history").json()
+    assert (data["image_id"], data["version"]) == (photo, 4)
+    versions = data["versions"]
+    assert [v["version"] for v in versions] == [4, 3, 2, 1]  # newest first
+    assert [v["label"] for v in versions] == [
+        "you: reset to as shot",
+        "you: unlocked",
+        "you: nudge",
+        "the agents (edit run 1)",
+    ]
+    assert [v["kind"] for v in versions] == ["owner", "owner", "owner", "agents"]
+    assert [v["current"] for v in versions] == [True, False, False, False]
+    assert [v["source"] for v in versions] == ["human:review"] * 3 + ["edit-run:1"]
+    assert all(v["at"] for v in versions) and [v["first"] for v in versions] == [False, False, False, True]
+
+    (first,) = versions[3]["groups"]
+    assert first == {
+        "group": "exposure",
+        "old": None,  # nothing before the first version
+        "new": {"ev": 0.4},
+        "values": [{"name": "ev", "old": None, "new": 0.4, "source": "agent:exposure@1"}],
+        "locked": [],
+        "unlocked": [],
+    }
+    (nudged,) = versions[2]["groups"]
+    assert nudged["old"] == {"ev": 0.4} and nudged["new"]["ev"] == pytest.approx(0.1)
+    assert [(v["name"], v["source"]) for v in nudged["values"]] == [("ev", "human:review")]
+    assert nudged["locked"] == ["ev"]  # every change the owner makes is locked
+    (unlocked,) = versions[1]["groups"]
+    assert (unlocked["values"], unlocked["locked"], unlocked["unlocked"]) == ([], [], ["ev"])
+    (reset,) = versions[0]["groups"]
+    assert [(v["name"], v["old"], v["new"]) for v in reset["values"]] == [
+        ("ev", pytest.approx(0.1), 0.0),
+        ("highlight_compression", None, 0),
+        ("shadows", None, 0),
+    ]
+    assert reset["locked"] == ["ev", "highlight_compression", "shadows"]
+    assert client.get("/api/photos/999/history").status_code == 404
+
+
+def test_going_back_to_a_version_restores_it_as_a_new_one(env):
+    _cfg, _conn, client, _folder, images = env
+    photo = images[0]
+    client.post(f"/api/photos/{photo}/nudge", json={"kind": "ev", "steps": 1})  # v2: +0.55 EV, locked
+    back = client.post(f"/api/photos/{photo}/undo", json={"version": 1}).json()
+    assert back["version"] == 3 and back["params"]["exposure"]["ev"] == pytest.approx(0.4)
+    versions = client.get(f"/api/photos/{photo}/history").json()["versions"]
+    assert (versions[0]["label"], versions[0]["source"]) == ("you: back to v1", "human:undo@v1")
+    (change,) = versions[0]["groups"]
+    assert [(v["old"], v["new"]) for v in change["values"]] == [(pytest.approx(0.55), pytest.approx(0.4))]
+    assert change["unlocked"] == ["ev"]  # v1's value was the agent's, not locked
+    assert [v["same_as_current"] for v in versions] == [True, False, True]
+    assert client.post(f"/api/photos/{photo}/undo", json={"version": 1}).json()["version"] == 3  # nothing to do
+
+
+def test_the_history_names_claude_the_sidecar_looks_and_base_profiles(env):
+    _cfg, conn, client, _folder, images = env
+    photo = images[1]
+    reason = "the face is a little bright"
+    claude_edits.apply_bounded_deltas(conn, photo, {"exposure": {"ev": -0.2}}, reason, source="claude:edit@1")
+    claude_edits.apply_bounded_deltas(conn, photo, {"color": {"vibrance": 5}}, "a touch more colour")
+    look = client.get(f"/api/folders/{env[3]}/edits").json()["looks"][0]
+    client.post("/api/looks", json={"name": "indoor family", "look": {**look, "contrast": 8}})
+    client.post(f"/api/photos/{photo}/look", json={"look": "indoor-family@1", "scene": False})
+    _version, recipe = review.load_recipe(conn, photo)
+    recipe["params"]["geometry"] = {"rotate_deg": 1.5}
+    recipe["provenance"]["geometry.rotate_deg"] = {"source": "human:rawtherapee", "locked": True}
+    review.save_recipe(conn, photo, recipe, "rawtherapee-sidecar")
+    recipe["engine"] = {"name": "rawtherapee", "version": "5.13", "base_profile": "d7100-base@2"}
+    review.save_recipe(conn, photo, recipe, "base-profile-test")
+    conn.commit()
+
+    versions = client.get(f"/api/photos/{photo}/history").json()["versions"]
+    assert [(v["version"], v["kind"], v["label"]) for v in versions] == [
+        (6, "other", "base-profile-test"),
+        (5, "sidecar", "your RawTherapee sidecar"),
+        (4, "look", "you: look indoor-family@1"),
+        (3, "claude", "Claude, asked in Claude Code"),
+        (2, "claude", "Claude polish (edit@1)"),
+        (1, "agents", "the agents (edit run 1)"),
+    ]
+    assert (versions[0]["groups"], versions[0]["base_profile"]) == ([], {"old": "d7100-base@1", "new": "d7100-base@2"})
+    assert [v["base_profile"] for v in versions[1:]] == [None] * 5
+    (turned,) = versions[1]["groups"]
+    assert (turned["group"], turned["old"], turned["new"]) == ("geometry", {}, {"rotate_deg": 1.5})
+    assert turned["locked"] == ["rotate_deg"]
+    tone = next(g for g in versions[2]["groups"] if g["group"] == "tone")
+    assert tone["new"]["contrast"] == 8 and "contrast" in tone["locked"]  # a look locks what it sets
+    assert [v["why"] for v in versions] == [None, None, None, "a touch more colour", reason, None]
+    (darker,) = versions[4]["groups"]
+    assert [(v["name"], v["old"], v["new"]) for v in darker["values"]] == [("ev", 0.4, pytest.approx(0.2))]
