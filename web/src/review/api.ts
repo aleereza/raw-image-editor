@@ -12,6 +12,8 @@ export interface Proposal {
   band: "apply" | "conservative" | "as_shot" | "abstained" | "locked";
   why: string;
   flags: string[];
+  // Measurements shown beside the reason (review.SHOWN_EVIDENCE): the noise agent's ISO and the lens it found.
+  facts?: { iso?: number; effective_iso?: number; lens?: string | null; lensfun?: string[] };
 }
 
 export interface Check {
@@ -35,7 +37,11 @@ export interface Edit {
   version: number;
   can_undo?: boolean;
   params: Params;
-  provenance: Record<string, { source?: string; locked?: boolean; why?: string; confidence?: number; band?: string }>;
+  provenance: Record<
+    string,
+    { source?: string; locked?: boolean; why?: string; confidence?: number; band?: string; action?: string }
+  >;
+  base_profile?: string | null;
   proposals: Proposal[];
   v: string;
 }
