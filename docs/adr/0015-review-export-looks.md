@@ -1,6 +1,6 @@
 # ADR 0015: Review, export, looks and the RawTherapee round trip
 
-- **Status:** accepted
+- **Status:** accepted; the review page's chips and action panel became a panel with a tab per recipe group (ADR 0023)
 - **Date:** 2026-11-21 (Phase 2, milestone 2)
 - **Code:** `src/rie/catalog/migrations/0002_phase2.sql`, `src/rie/review.py`, `src/rie/export.py`, `src/rie/looklab.py`, `src/rie/managed.py`, `src/rie/api/review_api.py`, `src/rie/api/jobs.py`, `src/rie/sidecars.py`, `src/rie/fileops.py` (`make_folder`), `src/rie/scan/exif.py` (`copy_metadata`), `web/review.html`, `web/src/review/`, `tests/test_review.py`, `tests/test_review_api.py`, `tests/test_managed.py`
 

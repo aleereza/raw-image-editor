@@ -61,6 +61,38 @@ def test_the_folders_edits(env):
     assert data["no_override_share"] == 1.0
 
 
+def test_the_edits_carry_the_noise_agents_facts_and_the_base_profile(env):
+    _cfg, conn, client, folder, images = env
+    run_id = int(
+        conn.execute(
+            "INSERT INTO edit_runs (folder_id, look, started_at) VALUES (?, 'neutral@1', ?)", (folder, catalog.now())
+        ).lastrowid
+        or 0
+    )
+    conn.execute("UPDATE edits SET run_id = ? WHERE image_id = ?", (run_id, images[0]))
+    lens = "Unknown (1F 54 68 68 24 24 14 00)"  # a lens exiftool does not name; the noise agent knows it
+    evidence = f'{{"iso": 3200, "effective_iso": 4525, "lens": "{lens}", "lensfun": ["distortion"], "probe": [1, 2]}}'
+    conn.execute(
+        "INSERT INTO proposals (image_id, run_id, agent, params, as_shot, applied, confidence, band, rationale, "
+        "evidence, created_at) VALUES (?, ?, 'baseline@1', ?, '{}', ?, 1.0, 'apply', 'ISO 3200', ?, ?)",
+        (images[0], run_id, '{"detail": {"nr_luma": 20}}', '{"detail": {"nr_luma": 20}}', evidence, catalog.now()),
+    )
+    _version, recipe = review.load_recipe(conn, images[0])
+    recipe["engine"] = {"name": "rawtherapee", "version": "5.13", "base_profile": "d7100-base@1"}
+    review.save_recipe(conn, images[0], recipe, "edit-run:2")
+    conn.commit()
+    edits = client.get(f"/api/folders/{folder}/edits").json()["edits"]
+    (baseline,) = edits[0]["proposals"]
+    assert baseline["facts"] == {
+        "iso": 3200,
+        "effective_iso": 4525,
+        "lens": "Tokina AT-X M100 100mm f/2.8 Pro D Macro AF",
+        "lensfun": ["distortion"],
+    }
+    assert edits[0]["base_profile"] == "d7100-base@1"
+    assert edits[1]["base_profile"] is None  # a recipe that names no engine
+
+
 def test_previews_come_only_from_the_render_cache(env):
     _cfg, _conn, client, _folder, images = env
     assert client.get(f"/api/photos/{images[0]}/preview/before").status_code == 200

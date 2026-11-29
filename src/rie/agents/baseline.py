@@ -60,14 +60,19 @@ def _lensfun_lenses() -> tuple[tuple[str, frozenset[str]], ...]:
     return tuple(lenses)
 
 
+def lens_name(lens: str | None) -> str | None:
+    """The lens name from the metadata, or the name of a lens exiftool does not name ("Unknown (<lens ID>)") but
+    `KNOWN_LENS_IDS` does; any other lens stays as it is."""
+    if lens and lens.startswith("Unknown"):
+        return KNOWN_LENS_IDS.get(lens[lens.find("(") + 1 : lens.rfind(")")].strip(), lens)
+    return lens
+
+
 def lens_corrections(lens: str | None) -> frozenset[str] | None:
     """What lensfun can correct for a lens name from the metadata (distortion, tca, vignetting), or None."""
-    if not lens:
+    lens = lens_name(lens)
+    if not lens or lens.startswith("Unknown"):
         return None
-    if lens.startswith("Unknown"):
-        lens = KNOWN_LENS_IDS.get(lens[lens.find("(") + 1 : lens.rfind(")")].strip())
-        if lens is None:
-            return None
     wanted = _words(lens)
     best, score = None, 0.0
     for model, kinds in _lensfun_lenses():

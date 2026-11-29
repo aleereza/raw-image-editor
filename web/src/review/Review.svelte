@@ -1,37 +1,53 @@
 <script lang="ts">
   // The review page (plan §2 step 6, §6 Review): everything kept is edited; this shows the exceptions first, with
-  // before/after, a chip per agent with its reason and confidence, and the owner's nudges, resets, locks, apply to
-  // scene, the look lab, open in RawTherapee and export.
+  // before/after, and beside the photo a panel with a tab for each of the recipe's seven groups (ADR 0023): its
+  // values, the agent's reason and confidence, Claude's changes, and the owner's nudges, resets, locks and apply to
+  // scene; then the look lab, open in RawTherapee and export.
   import { onMount, untrack } from "svelte";
   import { subscribeJobs } from "../lib/events";
-  import { reviewApi, reviewUrls, type Edit, type FolderEdits, type Job, type Proposal } from "./api";
+  import { reviewApi, reviewUrls, type Edit, type FolderEdits, type Job } from "./api";
+  import EditPanel from "./EditPanel.svelte";
+  import { TABS, isGroup, keysOf, suggested, tabOf, valueLines, type Group, type PanelActions } from "./groups";
   import LookLab from "./LookLab.svelte";
   import ReviewHelp from "./ReviewHelp.svelte";
 
-  const LABELS: Record<string, string> = {
-    geometry: "Straighten",
-    white_balance: "White balance",
-    exposure: "Exposure",
-    color: "Colour",
-    tone: "Tone",
-    detail: "Detail",
-  };
-  const AGENT_GROUP: Record<string, string> = {
-    geometry: "geometry",
-    wb: "white_balance",
-    exposure: "exposure",
-    color: "color",
-    baseline: "detail",
-  };
-  const RESETTABLE = ["white_balance", "exposure", "geometry", "color"];
+  // The browser remembers the open tab and whether the panel shows; storage may be blocked (a private window).
+  const TAB_KEY = "raw-image-editor.review-tab";
+  const PANEL_KEY = "raw-image-editor.review-panel";
+  function stored(key: string): string | null {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+  function remember(key: string, value: string) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // not remembered; it still applies until the page reloads
+    }
+  }
 
   let folderId = $state<number | null>(null);
   let data = $state<FolderEdits | null>(null);
   let filter = $state<"review" | "claude" | "all">("review");
   let currentId = $state<number | null>(null);
   let showBefore = $state(false);
-  let group = $state("exposure");
+  // The open tab stays when another photo is selected, so A, R, L and S always act on the group in view.
+  let tab = $state<Group>(((saved) => (isGroup(saved) ? saved : "white_balance"))(stored(TAB_KEY)));
+  let panel = $state(stored(PANEL_KEY) !== "hidden");
   let message = $state("");
+  // With the panel hidden, a new message shows on the photo for a few seconds instead.
+  let notice = $state("");
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const text = message;
+    if (!text || untrack(() => panel)) return;
+    notice = text;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => (notice = ""), 4000);
+  });
   let error = $state("");
   let lab = $state(false);
   let help = $state(false);
@@ -194,9 +210,7 @@
       data = await reviewApi.edits(folderId);
       document.title = `Review · ${data.folder.name} · Raw Image Editor`;
       if (!data.edits.some((e) => e.id === currentId)) {
-        const picked = data.edits.find(needing) ?? data.edits[0] ?? null;
-        currentId = picked?.id ?? null;
-        pickDefaultGroup(picked);
+        currentId = (data.edits.find(needing) ?? data.edits[0] ?? null)?.id ?? null;
       }
       if (filter === "review" && !data.edits.some(needing)) filter = "all";
       error = "";
@@ -211,92 +225,14 @@
     if (i >= 0) data.edits[i] = e;
   }
 
-  function groupOf(p: Proposal): string {
-    if (p.agent.startsWith("claude:")) {
-      const first = Object.keys(p.applied)[0] ?? Object.keys(p.params)[0];
-      return first && LABELS[first] ? first : "exposure";
-    }
-    return AGENT_GROUP[p.agent.split("@")[0]] ?? p.agent;
+  function setTab(g: Group) {
+    tab = g;
+    remember(TAB_KEY, g);
   }
 
-  function formatClaudeProposal(p: Proposal): string {
-    const deltaParts: string[] = [];
-    for (const [g, vals] of Object.entries(p.deltas ?? {})) {
-      for (const [k, v] of Object.entries(vals)) {
-        if (typeof v !== "number") continue;
-        const sign = v >= 0 ? "+" : "";
-        if (k === "ev") deltaParts.push(`${sign}${v.toFixed(2)} EV`);
-        else if (k === "temperature_k") deltaParts.push(`${sign}${Math.round(v)} K`);
-        else if (k === "tint") deltaParts.push(`tint ${sign}${v.toFixed(2)}`);
-        else if (k === "rotate_deg") deltaParts.push(`${sign}${v.toFixed(2)}°`);
-        else deltaParts.push(`${k.replace(/_/g, " ")} ${sign}${v}`);
-      }
-    }
-    const finalParts: string[] = [];
-    for (const [g, vals] of Object.entries(p.applied)) {
-      const formatted = formatParams(g, vals);
-      if (formatted) finalParts.push(`${LABELS[g] ?? g}: ${formatted}`);
-    }
-    if (deltaParts.length && finalParts.length) return `${deltaParts.join(", ")} → ${finalParts.join(" · ")}`;
-    return finalParts.join(" · ") || deltaParts.join(", ") || "no change";
-  }
-
-  function formatParams(g: string, p: Record<string, unknown>): string {
-    if (g === "white_balance") return p.as_shot ? "as shot" : p.temperature_k ? `${p.temperature_k} K · ${Number(p.tint).toFixed(2)}` : "as shot";
-    if (g === "exposure") return `${Number(p.ev ?? 0) >= 0 ? "+" : ""}${Number(p.ev ?? 0).toFixed(2)} EV` + (p.shadows ? ` · shadows ${p.shadows}` : "") + (p.highlight_compression ? ` · highlights ${p.highlight_compression}` : "");
-    if (g === "geometry") return p.rotate_deg ? `${Number(p.rotate_deg) > 0 ? "+" : ""}${Number(p.rotate_deg).toFixed(2)}°` : "level";
-    if (g === "color") return p.vibrance ? `vibrance +${p.vibrance}` : "as shot";
-    if (g === "detail") return p.nr_chroma ? `noise ${p.nr_luma}/${p.nr_chroma}` : "no noise reduction";
-    return "";
-  }
-
-  function value(e: Edit, g: string): string {
-    return formatParams(g, e.params[g] ?? {});
-  }
-
-  function suggestedFor(e: Edit, g: string): Record<string, unknown> | null {
-    const proposal = e.proposals.find((p) => groupOf(p) === g && p.band !== "abstained");
-    const proposed = proposal?.params[g];
-    if (!proposed || !Object.keys(proposed).length) return null;
-    const cur = e.params[g] ?? {};
-    const differs = Object.entries(proposed).some(([k, v]) => {
-      const c = cur[k];
-      if (typeof v === "number") return Math.abs(v - Number(c ?? 0)) > 1e-4;
-      return c !== v;
-    });
-    return differs ? proposed : null;
-  }
-
-  const acceptTarget = $derived.by(() => {
-    if (!current) return null;
-    const direct = suggestedFor(current, group);
-    if (direct) return { group, params: direct };
-    for (const p of current.proposals) {
-      const g = groupOf(p);
-      const s = suggestedFor(current, g);
-      if (s) return { group: g, params: s };
-    }
-    return null;
-  });
-
-  function pickDefaultGroup(e: Edit | null) {
-    if (!e) return;
-    const unapplied = e.proposals.find((p) => suggestedFor(e, groupOf(p)) !== null);
-    if (unapplied) {
-      group = groupOf(unapplied);
-      return;
-    }
-    const flagged = e.proposals.find((p) => p.band !== "abstained" && p.flags.length > 0);
-    if (flagged) group = groupOf(flagged);
-  }
-
-  function locked(e: Edit, g: string): boolean {
-    const keys = Object.keys(e.params[g] ?? {});
-    return keys.length > 0 && keys.every((k) => e.provenance[`${g}.${k}`]?.locked);
-  }
-
-  function owner(e: Edit, g: string): boolean {
-    return Object.keys(e.params[g] ?? {}).some((k) => (e.provenance[`${g}.${k}`]?.source ?? "").startsWith("human"));
+  function setPanel(visible: boolean) {
+    panel = visible;
+    remember(PANEL_KEY, visible ? "shown" : "hidden");
   }
 
   function move(delta: number) {
@@ -312,7 +248,6 @@
     currentId = id;
     showBefore = false;
     if (zoom) zoomFocus = [0.5, 0.5];
-    pickDefaultGroup(data?.edits.find((e) => e.id === id) ?? null);
   }
 
   function nextNeeding() {
@@ -334,7 +269,7 @@
     if (pendingFor !== null && pendingFor !== current.id) flushNow();
     pendingFor = current.id;
     pending[kind] += steps;
-    group = kind === "ev" ? "exposure" : kind === "warmth" ? "white_balance" : "geometry";
+    setTab(kind === "ev" ? "exposure" : kind === "warmth" ? "white_balance" : "geometry");
     clearTimeout(timer);
     timer = setTimeout(flushNow, 450);
   }
@@ -373,44 +308,64 @@
   }
 
   function acceptProposal() {
-    if (!current || !acceptTarget) return void (message = "Nothing suggested to apply.");
-    const target = acceptTarget;
-    group = target.group;
-    run(() => reviewApi.accept(current!.id, target.group), (e) => {
-      replace(e);
-      message = `${LABELS[target.group]} set to ${formatParams(target.group, target.params)}, locked.`;
+    const e = current;
+    if (!e) return;
+    const g = tab;
+    const target = suggested(e, g);
+    if (!target) {
+      const other = TABS.find((t) => suggested(e, t.id) !== null);
+      message = other
+        ? `Nothing to apply for ${tabOf(g).label}; ${other.label} has a suggestion (${other.key}).`
+        : "Nothing suggested to apply.";
+      return;
+    }
+    run(() => reviewApi.accept(e.id, g), (updated) => {
+      replace(updated);
+      message = `${tabOf(g).label} set to ${valueLines(g, target).join(" · ")}, locked.`;
     });
   }
 
   function reset() {
-    if (!current || !RESETTABLE.includes(group)) return void (message = `${LABELS[group]} cannot be reset; pick another chip.`);
-    run(() => reviewApi.reset(current!.id, group), (e) => {
-      replace(e);
-      message = `${LABELS[group]} back to as shot, locked.`;
+    const e = current;
+    const t = tabOf(tab);
+    if (!e) return;
+    if (!t.resettable) return void (message = `${t.label} has no as-shot values to go back to.`);
+    run(() => reviewApi.reset(e.id, t.id), (updated) => {
+      replace(updated);
+      message = `${t.label} back to as shot, locked.`;
     });
   }
 
   async function toggleLock() {
     const e = current;
+    const t = tabOf(tab);
     if (!e) return;
-    const keys = Object.keys(e.params[group] ?? {});
-    if (!keys.length) return void (message = `Nothing set for ${LABELS[group]}.`);
-    const lock = !locked(e, group);
+    const keys = keysOf(e, t.id);
+    if (!keys.length) return void (message = `Nothing set for ${t.label} to lock.`);
+    const lock = !keys.every((k) => e.provenance[`${t.id}.${k}`]?.locked);
     await run(async () => {
       let last = e;
-      for (const k of keys) last = await reviewApi.lock(e.id, `${group}.${k}`, lock);
+      for (const k of keys) last = await reviewApi.lock(e.id, `${t.id}.${k}`, lock);
       return last;
     }, (updated) => {
       replace(updated);
-      message = `${LABELS[group]} ${lock ? "locked: the agents keep it" : "unlocked"}.`;
+      message = `${t.label} ${lock ? "locked: the agents keep it" : "unlocked"}.`;
     });
   }
 
   function applyScene() {
-    if (!current) return;
-    run(() => reviewApi.scene(current!.id, [group]), (r) => {
+    const e = current;
+    const t = tabOf(tab);
+    if (!e) return;
+    if (e.scene === null) return void (message = "This photo is in no scene.");
+    if (!t.scene || (!keysOf(e, t.id).length && !t.resettable)) {
+      return void (message = `Nothing in ${t.label} to give to the scene.`);
+    }
+    run(() => reviewApi.scene(e.id, [t.id]), (r) => {
       replace(r.photo);
-      message = r.changed.length ? `${LABELS[group]} given to ${r.changed.length} more photos of the scene; rendering.` : "The scene already matches.";
+      message = r.changed.length
+        ? `${t.label} given to ${r.changed.length} more photos of the scene; rendering.`
+        : "The scene already matches.";
     });
   }
 
@@ -489,6 +444,7 @@
       " ": markReviewed,
       Tab: () => (filter = filter === "review" ? "all" : "review"),
       "?": () => (help = !help),
+      ...Object.fromEntries(TABS.map((t) => [t.key, () => setTab(t.id)])),
       Escape: () => {
         if (help) help = false;
         else if (zoom) {
@@ -503,6 +459,20 @@
       action();
     }
   }
+
+  const act: PanelActions = {
+    tab: setTab,
+    nudge,
+    accept: acceptProposal,
+    reset,
+    lock: () => void toggleLock(),
+    scene: applyScene,
+    zoom: () => toggleZoom(),
+    lab: () => (lab = !!current),
+    rawtherapee: openRawTherapee,
+    undo: undoLast,
+    seen: markReviewed,
+  };
 
   onMount(() => {
     readHash();
@@ -575,6 +545,7 @@
         Export {data.exports.count ? `(${data.exports.count} done)` : ""}
       </button>
       <a class="nav-link" href="/taste.html" title="Edit taste notes, Claude proposals and agreement">Taste</a>
+      {#if !panel}<button onclick={() => setPanel(true)} title="Show the edit panel">Panel</button>{/if}
       <button onclick={() => (help = !help)} title="Guide and keys (?)">?</button>
     {/if}
   </header>
@@ -598,7 +569,7 @@
       <button onclick={() => startEdit(true)} disabled={busy || !!activeJob}>Edit every photo</button>
     </div>
   {:else if data}
-    <div class="body">
+    <div class="body" class:no-panel={!panel || !current}>
       <nav class="strip">
         {#each shown as e (e.id)}
           <button class="tile" class:current={e.id === currentId} onclick={() => select(e.id)} title={e.reasons.join("\n")}>
@@ -650,74 +621,22 @@
             {#if zoomedSize}
               <div class="legend">zoomed · drag or scroll to move around · <kbd>Z</kbd> fit</div>
             {/if}
-          </div>
-          <div class="info">
-            <div class="title">
-              <strong>{current.name}</strong>
-              {#if current.scene !== null}<span class="muted">scene {sceneNumbers.get(current.scene)}</span>{/if}
-              <span class="muted">look {current.look} · recipe v{current.version}</span>
-            </div>
-            <ul class="chips">
-              {#each current.proposals as p (p.id ?? p.agent)}
-                {#if p.band !== "abstained" || p.flags.length}
-                  {@const isClaude = p.agent.startsWith("claude:")}
-                  <li>
-                    <button
-                      class="chip band-{p.band}"
-                      class:claude={isClaude}
-                      class:selected={group === groupOf(p)}
-                      onclick={() => (group = groupOf(p))}
-                      title={p.why}
-                    >
-                      <b>{isClaude ? "Claude" : (LABELS[groupOf(p)] ?? p.agent)}</b>
-                      {isClaude ? formatClaudeProposal(p) : value(current, groupOf(p))} · {Math.round(p.confidence * 100)} %
-                      {#if !isClaude && locked(current, groupOf(p))}🔒{/if}
-                      {#if !isClaude && owner(current, groupOf(p))}<span class="badge">yours</span>{/if}
-                      <span class="why">{p.why}</span>
-                    </button>
-                  </li>
-                {/if}
-              {/each}
-            </ul>
-            {#if current.reasons.length}
-              <ul class="reasons">{#each current.reasons as r}<li>{r}</li>{/each}</ul>
-            {/if}
+            {#if notice && !panel}<div class="notice" role="status">{notice}</div>{/if}
           </div>
         </main>
 
-        <aside class="actions">
-          <h3>{LABELS[group]}</h3>
-          <div class="row">
-            <button onclick={(e) => nudge("ev", e.shiftKey ? -3 : -1)} title="Darker ([; Shift+click: −0.45 EV)"><kbd>[</kbd> darker</button>
-            <button onclick={(e) => nudge("ev", e.shiftKey ? 3 : 1)} title="Brighter (]; Shift+click: +0.45 EV)"><kbd>]</kbd> brighter</button>
-          </div>
-          <div class="row">
-            <button onclick={(e) => nudge("warmth", e.shiftKey ? -5 : -1)} title="Cooler (,; < or Shift+click: 5×)"><kbd>,</kbd> cooler</button>
-            <button onclick={(e) => nudge("warmth", e.shiftKey ? 5 : 1)} title="Warmer (.; > or Shift+click: 5×)"><kbd>.</kbd> warmer</button>
-          </div>
-          <div class="row turn">
-            <button onclick={() => nudge("rotate", -5)} title="Turn 0.5° clockwise">↻ 0.5°</button>
-            <button onclick={(e) => nudge("rotate", e.shiftKey ? -5 : -1)} title={"Turn 0.1° clockwise ({)"}><kbd>{"{"}</kbd> ↻</button>
-            <button onclick={(e) => nudge("rotate", e.shiftKey ? 5 : 1)} title={"Turn 0.1° counter-clockwise (})"}><kbd>{"}"}</kbd> ↺</button>
-            <button onclick={() => nudge("rotate", 5)} title="Turn 0.5° counter-clockwise">↺ 0.5°</button>
-          </div>
-          {#if acceptTarget}
-            <button class="accept" onclick={acceptProposal} title="Apply the agent's full suggested value and lock it">
-              <kbd>A</kbd> apply {LABELS[acceptTarget.group].toLowerCase()} ({formatParams(acceptTarget.group, acceptTarget.params)})
-            </button>
-          {/if}
-          <button onclick={reset}><kbd>R</kbd> reset {LABELS[group].toLowerCase()} to as shot</button>
-          {#if current.can_undo}
-            <button onclick={undoLast} disabled={busy} title="Restore the previous recipe version (Ctrl+Z)"><kbd>Ctrl+Z</kbd> undo recipe</button>
-          {/if}
-          <button onclick={toggleLock}><kbd>L</kbd> {locked(current, group) ? "unlock" : "lock"} {LABELS[group].toLowerCase()}</button>
-          <button onclick={applyScene}><kbd>S</kbd> apply {LABELS[group].toLowerCase()} to the scene</button>
-          <button onclick={() => toggleZoom()}><kbd>Z</kbd> {zoom ? "fit photo" : "zoom in"}</button>
-          <button onclick={() => (lab = true)}><kbd>G</kbd> look lab</button>
-          <button onclick={openRawTherapee}><kbd>E</kbd> open in RawTherapee</button>
-          <button class="primary" onclick={markReviewed}><kbd>Space</kbd> {current.reviewed ? "not seen yet" : "seen, next"}</button>
-          {#if message}<p class="message">{message}</p>{/if}
-        </aside>
+        {#if panel}
+          <EditPanel
+            edit={current}
+            {tab}
+            scene={current.scene !== null ? sceneNumbers.get(current.scene) : undefined}
+            {busy}
+            {zoom}
+            {message}
+            {act}
+            onhide={() => setPanel(false)}
+          />
+        {/if}
       {/if}
     </div>
   {/if}
@@ -754,7 +673,8 @@
   .job { flex: none; padding: 4px 12px; background: var(--panel); color: var(--muted); }
   .error { flex: none; padding: 6px 12px; color: var(--reject); }
   .empty { padding: 40px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 180px 1fr 240px; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 180px minmax(0, 1fr) 320px; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+  .body.no-panel { grid-template-columns: 180px minmax(0, 1fr); }
   .strip { min-height: 0; overflow-y: auto; border-right: 1px solid var(--line); padding: 6px; display: flex; flex-direction: column; gap: 6px; }
   .tile { display: flex; flex-direction: column; gap: 3px; padding: 4px; text-align: left; }
   .tile img { width: 100%; height: auto; border-radius: 3px; }
@@ -767,32 +687,17 @@
   .photo { max-width: 100%; max-height: 100%; width: auto; height: auto; min-width: 0; min-height: 0; object-fit: contain; display: block; user-select: none; }
   .photo.zoomed { position: absolute; left: 0; top: 0; max-width: none; max-height: none; }
   .label { position: absolute; left: 10px; top: 8px; z-index: 2; background: rgba(0, 0, 0, 0.6); padding: 2px 8px; border-radius: 4px; }
+  .notice { position: absolute; top: 8px; right: 10px; z-index: 2; max-width: 60%; background: #000b; padding: 4px 8px; border-radius: 4px; font-size: 12px; }
   .legend { position: absolute; bottom: 10px; left: 10px; z-index: 2; background: #000b; padding: 4px 8px; border-radius: 4px; font-size: 12px; display: flex; gap: 4px; align-items: center; }
-  .primary kbd { background: transparent; color: inherit; border-color: rgba(0, 0, 0, 0.35); }
-  .info { flex: 0 1 auto; padding: 8px 12px; border-top: 1px solid var(--line); max-height: 38%; overflow-y: auto; }
-  .title { display: flex; gap: 12px; align-items: baseline; margin-bottom: 6px; }
-  .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-  .chip { width: 100%; text-align: left; border-left-width: 4px; }
-  .chip.selected { border-color: var(--accent); }
-  .chip.band-apply { border-left-color: var(--keep); }
-  .chip.band-conservative { border-left-color: var(--warn); }
-  .chip.band-as_shot { border-left-color: var(--reject); }
-  .chip.band-locked { border-left-color: var(--accent); }
-  .chip.claude { border-left-color: var(--accent); background: rgba(106, 162, 255, 0.08); }
-  .chip .why { display: block; color: var(--muted); font-size: 12px; }
-  .reasons { margin: 6px 0 0; padding-left: 18px; color: var(--warn); }
-  .actions { min-height: 0; border-left: 1px solid var(--line); padding: 10px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
-  .actions h3 { margin: 0 0 4px; font-size: 14px; }
-  .actions .row { display: flex; gap: 6px; }
-  .actions .row button { flex: 1; }
-  .actions .row.turn { gap: 4px; }
-  .actions .row.turn button { padding: 5px 4px; font-size: 12px; }
-  .actions .accept { border-color: var(--accent); }
-  .message { color: var(--muted); font-size: 12px; }
   .badge.warn { background: var(--warn); color: #201800; }
   .badge.keep { background: var(--keep); color: #04170b; }
   .badge.claude { background: var(--accent); color: #061326; font-weight: 600; }
   .tile-badges { display: flex; gap: 4px; flex-wrap: wrap; }
   button.link { background: none; border: none; color: var(--accent); padding: 0; }
-  @media (max-width: 900px) { .body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) auto; } .strip { flex-direction: row; overflow-x: auto; max-height: 140px; } .tile { width: 120px; } }
+  @media (max-width: 900px) {
+    .body, .body.no-panel { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) auto; }
+    .body > :global(.panel) { max-height: 45vh; border-left: none; border-top: 1px solid var(--line); }
+    .strip { flex-direction: row; overflow-x: auto; max-height: 140px; }
+    .tile { width: 120px; }
+  }
 </style>

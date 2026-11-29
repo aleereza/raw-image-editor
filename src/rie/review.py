@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from . import catalog
+from .agents import baseline
 from .config import Config
 from .edit import EditRun, PhotoEdit
 from .engine import wbmodel
@@ -40,6 +41,9 @@ NUDGES = {
     "warmth": ("white_balance", "temperature_k", 10.0),  # mired per step; positive is warmer
     "rotate": ("geometry", "rotate_deg", 0.1),
 }
+# The measurements the review page shows beside an agent's reason (the noise agent's ISO and the lens it found, on
+# the Noise and Lens tabs); the rest of the evidence stays in the catalog.
+SHOWN_EVIDENCE = ("iso", "effective_iso", "lens", "lensfun")
 
 
 class ReviewError(RuntimeError):
@@ -180,6 +184,11 @@ def edits_of_folder(conn: sqlite3.Connection, folder_id: int) -> list[dict[str, 
         }
         if isinstance(evidence.get("deltas"), dict):
             item["deltas"] = evidence["deltas"]
+        facts = {k: evidence[k] for k in SHOWN_EVIDENCE if k in evidence}
+        if "lens" in facts:
+            facts["lens"] = baseline.lens_name(facts["lens"])
+        if facts:
+            item["facts"] = facts
         proposals.setdefault(p["image_id"], []).append(item)
     history_counts = dict(
         conn.execute(
@@ -208,6 +217,7 @@ def edits_of_folder(conn: sqlite3.Connection, folder_id: int) -> list[dict[str, 
                 "can_undo": int(history_counts.get(r["id"], 0)) > 1,
                 "params": recipe.get("params", {}),
                 "provenance": recipe.get("provenance", {}),
+                "base_profile": (recipe.get("engine") or {}).get("base_profile"),
                 "proposals": proposals.get(r["id"], []),
                 "v": f"{r['version']}-{r['updated_at']}",
             }

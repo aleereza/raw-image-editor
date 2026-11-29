@@ -241,6 +241,14 @@ def test_noise_reduction_follows_the_effective_iso():
     assert pushed.params["detail"]["nr_chroma"] > 0 and "effective 3200" in pushed.rationale
 
 
+def test_a_lens_exiftool_does_not_name_gets_its_known_name():
+    assert baseline.lens_name("Unknown (1F 54 68 68 24 24 14 00)") == "Tokina AT-X M100 100mm f/2.8 Pro D Macro AF"
+    assert baseline.lens_name("Unknown (00 00 00 00 00 00 00 00)") == "Unknown (00 00 00 00 00 00 00 00)"
+    assert baseline.lens_name("AF-S DX Nikkor 35mm f/1.8G") == "AF-S DX Nikkor 35mm f/1.8G"
+    assert baseline.lens_name(None) is None
+    assert baseline.lens_corrections("Unknown (00 00 00 00 00 00 00 00)") is None
+
+
 # --- geometry ----------------------------------------------------------------------------------------------------
 
 
