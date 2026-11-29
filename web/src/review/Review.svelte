@@ -250,6 +250,9 @@
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pendingFor: number | null = null;
+  // The nudges on their way to the server, one after another (the server renders before it answers); every action
+  // waits for them, so it never overtakes a nudge made before it.
+  let sending: Promise<void> = Promise.resolve();
 
   function nudge(kind: "ev" | "warmth" | "rotate", steps: number) {
     if (!current) return;
@@ -261,13 +264,18 @@
     timer = setTimeout(flushNow, 450);
   }
 
-  async function flushNow() {
+  /** Sends the waiting nudge, if any; resolves once every nudge sent so far has been answered. */
+  function flushNow(): Promise<void> {
     clearTimeout(timer);
     const id = pendingFor;
     const steps = { ...pending };
     pending = { ev: 0, warmth: 0, rotate: 0 };
     pendingFor = null;
-    if (id === null || (!steps.ev && !steps.warmth && !steps.rotate)) return;
+    if (id !== null && (steps.ev || steps.warmth || steps.rotate)) sending = sending.then(() => send(id, steps));
+    return sending;
+  }
+
+  async function send(id: number, steps: Record<"ev" | "warmth" | "rotate", number>) {
     busy = true;
     try {
       for (const kind of ["ev", "warmth", "rotate"] as const) {
@@ -281,7 +289,10 @@
     }
   }
 
+  // Every action first sends a waiting nudge and waits for the nudges on their way, so it acts on the recipe the photo
+  // shows: an undo undoes the nudge, and a scene, a sidecar or an export gets the nudged values.
   async function run<T>(what: () => Promise<T>, done?: (r: T) => void) {
+    await flushNow();
     busy = true;
     error = "";
     try {
@@ -375,18 +386,21 @@
     run(() => reviewApi.claudeEdit(folderId!, false), () => (message = "Running Claude editing pass in the background…"));
   }
 
-  function undoLast() {
-    if (!current || !current.can_undo) return void (message = "Nothing earlier to undo.");
-    run(() => reviewApi.undo(current!.id), (e) => {
-      replace(e);
-      message = `Restored earlier recipe (now v${e.version}).`;
+  // A nudge just made is sent first, so that it is the change undone (and a first nudge can be undone at all).
+  async function undoLast() {
+    await flushNow();
+    const e = current;
+    if (!e || !e.can_undo) return void (message = "Nothing earlier to undo.");
+    run(() => reviewApi.undo(e.id), (updated) => {
+      replace(updated);
+      message = `Restored earlier recipe (now v${updated.version}).`;
     });
   }
 
   // Going back to a version of the history (ADR 0024) stores that recipe again as a new version, so nothing is lost.
-  // A nudge still waiting to be sent goes first, so it does not land on the restored recipe.
+  // A nudge just made is sent first, so that it does not land on the restored recipe.
   async function restoreVersion(version: number) {
-    if (pendingFor !== null) await flushNow();
+    await flushNow();
     const e = current;
     if (!e) return;
     run(() => reviewApi.undo(e.id, version), (updated) => {
@@ -472,7 +486,7 @@
     zoom: () => toggleZoom(),
     lab: () => (lab = !!current),
     rawtherapee: openRawTherapee,
-    undo: undoLast,
+    undo: () => void undoLast(),
     restore: (version) => void restoreVersion(version),
     seen: markReviewed,
   };

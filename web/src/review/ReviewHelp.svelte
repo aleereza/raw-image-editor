@@ -121,7 +121,8 @@
           Exposure (±0.15 EV), cooler/warmer (±10 mired; <kbd>&lt;</kbd> <kbd>&gt;</kbd> for ±50 mired) and turn
           (±0.1°, plus ±0.5° buttons; <kbd>Shift</kbd>+click any nudge button for larger steps). Their buttons are on
           their own tabs; the keys work from any tab and open it. The preview updates at once roughly in the browser,
-          and RawTherapee swaps in the real render a moment after you pause.
+          and RawTherapee swaps in the real render a moment after you pause. Any other key or button sends a nudge
+          you just made first, so it acts on the nudged photo.
         </dd>
         <dt>Apply <kbd>A</kbd> · Reset <kbd>R</kbd> · Lock <kbd>L</kbd> · Scene <kbd>S</kbd></dt>
         <dd>
@@ -140,7 +141,8 @@
         <dd>Escape hatch: writes the managed <code>.pp3</code> sidecar and opens the NEF in the RawTherapee GUI for full manual edits.</dd>
         <dt>Undo <kbd>Ctrl+Z</kbd></dt>
         <dd>
-          Restores the recipe from before the last change, as a new version; pressed again, it puts the change back.
+          Restores the recipe from before the last change (a nudge you just made included), as a new version;
+          pressed again, it puts the change back.
           To go further back, use <b>Go back</b> in History.
         </dd>
         <dt>Seen, next <kbd>Space</kbd></dt>

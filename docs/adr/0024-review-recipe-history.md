@@ -30,8 +30,15 @@ The owner first described the chips under the photo as "logs of the edits like h
 - The owner's versions (in the review, from a sidecar or a look) have a blue edge and Claude's a blue tint, as on the tabs; the current version says "now".
 - Every other version has a **Go back** button, disabled while the page is busy, where the recipe is already the same, and until the list read after a change has arrived. A nudge still waiting to be sent goes first, so it does not land on the restored recipe.
 - The browser remembers whether History is open, as it remembers the open tab and the panel (`storage.ts`, where blocked storage only forgets). While open, History is read for the photo shown and again whenever its recipe gains a version.
-- ADR 0023's layout holds: the photo's column is untouched, and the buttons stay at the bottom of the panel, where they were, because History takes its room from the tab's details. Open, it takes at most 40 % of the panel and its list scrolls; when the panel is short it gives way three times as readily as the tab (`flex-shrink: 3`), whose values come first. Under 900 px, where the whole panel scrolls, the list flows with it.
+- ADR 0023's layout holds: the photo's column is untouched, and the buttons keep fixed places at the bottom of the panel, because History takes its room from the tab's details. Open, it takes at most 40 % of the panel and its list scrolls; when the panel is short it gives way three times as readily as the tab (`flex-shrink: 3`), whose values come first. Under 900 px, where the whole panel scrolls, the list flows with it.
 - The `?` guide describes History and Go back, and says what `Ctrl+Z` does.
+
+### Two fixes to the panel of ADR 0023
+
+Both turned up while building and measuring History.
+
+- The panel's last message showed under Seen, next only once there was one, so the first message pushed every button up 23 px, and a message that wrapped onto a second line pushed them up again. The message now has a slot two lines high that is always there, empty or not; a longer message is cut short with "…" and shows whole on hover.
+- A nudge waits 450 ms for more key presses before it is sent, and the server renders before it answers. An action taken meanwhile overtook it: `Ctrl+Z` restored the version before the last saved one and the nudge then landed on the restored recipe; a scene copy, a sidecar for RawTherapee or an export left the nudge out; and a nudge's answer could arrive after the undo's and put the older recipe back on the page. Every action (`Ctrl+Z`, Go back, `A`, `R`, `L`, `S`, `E`, Seen, Edit again, Claude polish and Export) now sends a waiting nudge first and waits for the nudges on their way, which go one after another. Tried on the made-up folder with a render that takes 1.5 s: `]` then `Ctrl+Z` within the 450 ms, and again while the nudge was being rendered, each gave a version for the nudge and then one going back to the version before it, with the page showing the latter.
 
 ### Limits
 
@@ -44,10 +51,10 @@ Six made-up photos (synthetic 1024 × 1536 and 1536 × 1024 previews in a scratc
 
 | Window | Before | History closed | History open |
 |---|---|---|---|
-| 1920 × 1080 | portrait 689 × 1034, landscape 1420 × 947; tab's details 628 px | same photos and buttons; details 601 px | same photos and buttons; details 214 px, History 414 px |
-| 1366 × 768 | portrait 481 × 722, landscape 866 × 577; details 316 px | same photos and buttons; details 289 px | same photos and buttons; details 118 and 74 px, History 198 and 242 px, on two photos |
+| 1920 × 1080 | portrait 689 × 1034, landscape 1420 × 947; tab's details 628 px | same photos; details 561 px | same photos; details 175 px, History 414 px |
+| 1366 × 768 | portrait 481 × 722, landscape 866 × 577; details 316 px | same photos; details 249 px | same photos; details 116 and 72 px, History 160 and 204 px, on two photos |
 
-The panel's buttons (eleven on the White balance tab) kept their positions to the pixel, in both windows, with History open or closed. While History shrank as readily as the tab, a 1000 × 760 window left the tab's details about 50 px (read off a screenshot); with `flex-shrink: 3`, 116 px, and History 155 px.
+"Before" is ADR 0023's panel before its first message. Of the tab's details, the closed History line takes 27 px and the message slot 40 px. The panel's buttons (eleven on the White balance tab) keep one place to the pixel, in both windows, on both photos, with History open or closed and with no message, a one-line or a two-line one; that place is 40 px higher than ADR 0023's buttons before its first message, and 17 px higher than under one of its one-line messages. Before the message slot, while History shrank as readily as the tab, a 1000 × 760 window left the tab's details about 50 px (read off a screenshot); with `flex-shrink: 3`, 116 px.
 
 ## Consequences for the plan
 

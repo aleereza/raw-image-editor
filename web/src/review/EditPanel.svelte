@@ -386,7 +386,9 @@
     <button class="primary seen" onclick={run(act.seen)}>
       <span>{edit.reviewed ? "Not seen yet" : "Seen, next"}</span><kbd>Space</kbd>
     </button>
-    {#if message}<p class="message">{message}</p>{/if}
+    <!-- Always two lines high, empty or not, so a message never moves the buttons above it; a longer one is cut short
+         and shows whole on hover. -->
+    <p class="message" title={message || undefined} aria-live="polite">{message}</p>
   </div>
 </aside>
 
@@ -438,6 +440,10 @@
   .band-abstained { border-left-color: var(--muted); }
   .why, .note, .flag, .suggest, .message { margin: 0; font-size: 12px; line-height: 1.4; }
   .why, .note, .message { color: var(--muted); }
+  .message {
+    flex: none; height: 2.8em; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2; line-clamp: 2;
+  }
   .flag { color: var(--warn); }
   .suggest { padding: 5px 7px; border: 1px solid var(--accent); border-radius: 6px; }
   .claude {
