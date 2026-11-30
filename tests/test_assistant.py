@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import stat
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,9 @@ import numpy as np
 import pytest
 
 from rie import catalog, config, review
+from rie.analysis.folder import run_grouping
 from rie.assistant import AssistantError, bursts, cull_pass, edits, sheets, taste, taste_pass
-from rie.cull import piles
+from rie.cull import claude, piles
 from rie.mcp.server import PASS_TOOLS, ServerContext, create_mcp_server
 from rie.scan import previews
 
@@ -255,6 +257,165 @@ def test_burst_sheet_and_culling_sort_integration(tmp_path):
     assert rows[seed["image_ids"][1]]["reason"].startswith("Claude:")
     assert rows[seed["image_ids"][0]]["decision"] == "reject"
     assert rows[seed["image_ids"][0]]["pile"] == "your_call"
+
+
+# --- Claude's calls when a folder is grouped again (ADR 0026) -------------------------------------------------------
+
+# Four bursts of one scene: frames 0.3-0.4 s apart, 10 s between bursts.
+SHOOT = {
+    "DSC_0001.NEF": "2026-11-20T10:00:00.0",
+    "DSC_0002.NEF": "2026-11-20T10:00:00.3",
+    "DSC_0003.NEF": "2026-11-20T10:00:00.6",
+    "DSC_0004.NEF": "2026-11-20T10:00:10.0",
+    "DSC_0005.NEF": "2026-11-20T10:00:10.4",
+    "DSC_0006.NEF": "2026-11-20T10:00:20.0",
+    "DSC_0007.NEF": "2026-11-20T10:00:20.4",
+    "DSC_0008.NEF": "2026-11-20T10:00:30.0",
+    "DSC_0009.NEF": "2026-11-20T10:00:30.4",
+}
+
+
+def _add_photo(conn, folder_id: int, name: str, taken: str) -> int:
+    """A photo as the scan and the analysis leave it: sharp, well exposed, no faces."""
+    now = catalog.now()
+    image_id = int(
+        conn.execute(
+            "INSERT INTO images (folder_id, name, kind, size, mtime_ns, quick_hash, state, capture_time, meta, "
+            "scanned_at) VALUES (?, ?, 'raw', 1000, 1, ?, 'present', ?, ?, ?)",
+            (folder_id, name, f"sha256:{name}", taken, catalog.dumps({"focal_length": 35.0, "fnumber": 2.0}), now),
+        ).lastrowid
+        or 0
+    )
+    results = {
+        "focus": {"verdict": "sharp", "subject_blur": 0.5, "reason": "sharp at the AF point"},
+        "look": {"luma": 0.45, "clip_high": 0.0, "clip_low": 0.0, "lum_p01": 0.05, "lum_p50": 0.45, "lum_p99": 0.9},
+    }
+    for kind, result in results.items():
+        conn.execute(
+            "INSERT INTO analyses (image_id, kind, version, input_hash, result, created_at) "
+            "VALUES (?, ?, 'v', ?, ?, ?)",
+            (image_id, kind, f"sha256:{name}", catalog.dumps(result), now),
+        )
+    return image_id
+
+
+def _seed_shoot(conn) -> tuple[int, dict[str, int]]:
+    """A folder of the `SHOOT` photos, analysed and not grouped yet; the image ids by name."""
+    now = catalog.now()
+    folder_id = int(
+        conn.execute(
+            "INSERT INTO folders (drive_uuid, path, name, opened_at, scanned_at, analyzed_at, claude) "
+            "VALUES ('', '/path/to/shoot', 'shoot', ?, ?, ?, 1)",
+            (now, now, now),
+        ).lastrowid
+        or 0
+    )
+    return folder_id, {name: _add_photo(conn, folder_id, name, taken) for name, taken in SHOOT.items()}
+
+
+def _cull_run(conn, folder_id: int) -> int:
+    """A finished `rie claude cull` run, for Claude's calls to name."""
+    return int(
+        conn.execute(
+            "INSERT INTO claude_runs (folder_id, kind, prompt_version, state, started_at) "
+            "VALUES (?, 'cull', 'cull@1', 'done', ?)",
+            (folder_id, catalog.now()),
+        ).lastrowid
+        or 0
+    )
+
+
+def _photos(ids: dict[str, int], *numbers: int) -> frozenset[int]:
+    """The image ids of DSC_0001.NEF and so on, by number."""
+    return frozenset(ids[f"DSC_{n:04d}.NEF"] for n in numbers)
+
+
+def _frames_of(conn, group_id: int) -> frozenset[int]:
+    return frozenset(
+        int(r[0]) for r in conn.execute("SELECT image_id FROM group_members WHERE group_id = ?", (group_id,))
+    )
+
+
+def _folder_bursts(conn, folder_id: int) -> dict[int, frozenset[int]]:
+    """The folder's bursts in shooting order, each with its frames."""
+    rows = conn.execute(
+        "SELECT id FROM groups WHERE folder_id = ? AND kind = 'burst' ORDER BY position", (folder_id,)
+    ).fetchall()
+    return {int(r["id"]): _frames_of(conn, int(r["id"])) for r in rows}
+
+
+def _claude_calls(conn) -> dict[frozenset[int], dict[str, Any]]:
+    """Claude's calls by the frames of the burst each is on, with every column but the burst's id."""
+    return {
+        _frames_of(conn, int(row["burst_id"])): {name: value for name, value in dict(row).items() if name != "burst_id"}
+        for row in conn.execute("SELECT * FROM burst_suggestions").fetchall()
+    }
+
+
+def test_grouping_a_folder_again_keeps_claudes_calls(tmp_path):
+    """Every `rie open` groups the folder two or three times; Claude's calls stay with the bursts they judged."""
+    cfg = _make_cfg(tmp_path)
+    conn = catalog.connect(cfg.catalog_path)
+    folder_id, ids = _seed_shoot(conn)
+    run_grouping(conn, folder_id)
+    first, second = list(_folder_bursts(conn, folder_id))[:2]
+    run_id = _cull_run(conn, folder_id)
+    bursts.record_burst_suggestion(
+        conn, first, best=2, reason="#2: eyes open; #1 blinks", ranking=[2, 3, 1], rejects=[1], run_id=run_id
+    )
+    bursts.record_burst_suggestion(conn, second, best=1, reason="#1: sharper", run_id=run_id)
+    before = _claude_calls(conn)
+    assert len(before) == 2
+
+    run_grouping(conn, folder_id)
+    run_grouping(conn, folder_id)
+    assert _claude_calls(conn) == before  # each on the new burst of its frames, every column as it was
+    one, two, three = (ids[name] for name in ("DSC_0001.NEF", "DSC_0002.NEF", "DSC_0003.NEF"))
+    call = before[_photos(ids, 1, 2, 3)]
+    assert (call["best_image_id"], catalog.loads(call["ranking"]), catalog.loads(call["reject_ids"])) == (
+        two,
+        [two, three, one],
+        [one],
+    )
+    assert (call["reason"], call["source"], call["run_id"]) == ("#2: eyes open; #1 blinks", "claude:cull@1", run_id)
+
+    # So the sort, and the personal model through it, still have Claude's call (ADR 0025).
+    piles.sort_folder(conn, folder_id)
+    features = {int(i): catalog.loads(f) for i, f in conn.execute("SELECT image_id, features FROM suggestions")}
+    assert [[features[i][name] for name in claude.FEATURES] for i in (one, two, three)] == [
+        [0.0, 3.0, 1.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 2.0, 0.0],
+    ]
+
+
+def test_grouping_a_folder_again_drops_claudes_calls_on_bursts_that_changed(tmp_path):
+    """A call on other frames is stale: a burst that gained or lost a photo, or whose photo changed, loses its call."""
+    cfg = _make_cfg(tmp_path)
+    conn = catalog.connect(cfg.catalog_path)
+    folder_id, ids = _seed_shoot(conn)
+    run_grouping(conn, folder_id)
+    run_id = _cull_run(conn, folder_id)
+    for burst_id in _folder_bursts(conn, folder_id):
+        bursts.record_burst_suggestion(conn, burst_id, best=1, reason="#1: sharper", run_id=run_id)
+    calls = _claude_calls(conn)
+    assert set(calls) == {_photos(ids, 1, 2, 3), _photos(ids, 4, 5), _photos(ids, 6, 7), _photos(ids, 8, 9)}
+
+    ids["DSC_0010.NEF"] = _add_photo(conn, folder_id, "DSC_0010.NEF", "2026-11-20T10:00:10.8")
+    conn.execute("UPDATE images SET state = 'trashed' WHERE id = ?", (ids["DSC_0007.NEF"],))  # as Done culling does
+    called = conn.execute("SELECT MAX(created_at) FROM burst_suggestions").fetchone()[0]
+    changed = (datetime.fromisoformat(called) + timedelta(seconds=1)).isoformat(timespec="seconds")
+    conn.execute(  # the file changed after Claude's call, so the scan read it again
+        "UPDATE images SET quick_hash = 'sha256:changed', scanned_at = ? WHERE id = ?", (changed, ids["DSC_0009.NEF"])
+    )
+    run_grouping(conn, folder_id)
+    assert list(_folder_bursts(conn, folder_id).values()) == [
+        _photos(ids, 1, 2, 3),  # unchanged
+        _photos(ids, 4, 5, 10),  # a new photo joined
+        _photos(ids, 6),  # a photo left for the trash
+        _photos(ids, 8, 9),  # the same photos, one of them changed
+    ]
+    assert _claude_calls(conn) == {_photos(ids, 1, 2, 3): calls[_photos(ids, 1, 2, 3)]}
 
 
 def test_bounded_edits_respect_locks_clamp_and_undo(tmp_path):

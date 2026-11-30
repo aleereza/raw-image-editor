@@ -3,9 +3,9 @@
 `rie claude cull` stores, for each burst Claude judged, the frame it picks, its ranking of the frames, the frames it
 would reject and a one-line reason (`burst_suggestions`, ADR 0022). When a folder is sorted, each frame of such a
 burst gets three features from that call. A photo without one has them missing (NaN): a single shot, a frame of a
-burst Claude has not judged (the pass did not run, or the folder was grouped again since), and every photo of a
-folder whose Claude switch is off. The sort stores them with the photo's other features, so Done culling trains on
-the values the sort used.
+burst Claude has not judged (the pass did not run, or the burst changed when the folder was grouped again, ADR 0026),
+and every photo of a folder whose Claude switch is off. The sort stores them with the photo's other features, so Done
+culling trains on the values the sort used.
 
 Claude's call counts once in a folder's sort (`piles.with_claude`): through the model's probability when the active
 model weighs it, else as ADR 0022's re-sort.

@@ -1,7 +1,8 @@
 """Folder-level analysis: group the photos into scenes and bursts, then rank each burst.
 
 Runs after the per-photo steps, on what the catalog holds, and replaces the folder's earlier groups. It reads no
-photo file, so it also works while the drive is away.
+photo file, so it also works while the drive is away. Claude's call on a burst stays with the new burst of the same
+frames (ADR 0026).
 """
 
 from __future__ import annotations
@@ -100,8 +101,41 @@ def _inputs(conn: sqlite3.Connection, ids: list[int]) -> dict[int, burst_mod.Fra
     return out
 
 
+def _claude_calls(conn: sqlite3.Connection, folder_id: int) -> list[sqlite3.Row]:
+    """Claude's calls on the folder's bursts (`burst_suggestions`, ADR 0022), which are deleted with their bursts."""
+    return conn.execute(
+        "SELECT bs.* FROM burst_suggestions bs JOIN groups g ON g.id = bs.burst_id WHERE g.folder_id = ?",
+        (folder_id,),
+    ).fetchall()
+
+
+def _keep_claude_calls(
+    conn: sqlite3.Connection, folder_id: int, calls: list[sqlite3.Row], bursts: dict[frozenset[int], int]
+) -> None:
+    """Attach each of Claude's calls, as it was, to the new burst of exactly the frames it judged (ADR 0026).
+
+    A call's ranking holds every frame its burst had (`record_burst_suggestion`). A call whose frames no burst has now,
+    because a photo joined or left the burst, or one of whose photos changed since (the scan read its file again),
+    judged other frames: it is stale and stays deleted.
+    """
+    scanned = {
+        int(r["id"]): str(r["scanned_at"])
+        for r in conn.execute("SELECT id, scanned_at FROM images WHERE folder_id = ?", (folder_id,))
+    }
+    for call in calls:
+        frames = frozenset(int(i) for i in catalog.loads(call["ranking"], []))
+        burst_id = bursts.get(frames)
+        if burst_id is None or any(scanned[i] > call["created_at"] for i in frames):
+            continue
+        row = dict(call) | {"burst_id": burst_id}  # every other column as it was
+        conn.execute(
+            f"INSERT INTO burst_suggestions ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+            tuple(row.values()),
+        )
+
+
 def run_grouping(conn: sqlite3.Connection, folder_id: int) -> GroupStats:
-    """Replace the folder's scenes and bursts, and rank every burst."""
+    """Replace the folder's scenes and bursts, and rank every burst; Claude's calls stay on unchanged bursts."""
     start = time.perf_counter()
     stats = GroupStats()
     frames = _frames(conn, folder_id)
@@ -109,6 +143,8 @@ def run_grouping(conn: sqlite3.Connection, folder_id: int) -> GroupStats:
     inputs = _inputs(conn, [f.image_id for f in frames]) if frames else {}
     now = catalog.now()
     with catalog.transaction(conn):
+        calls = _claude_calls(conn, folder_id)  # read before deleting the bursts deletes them
+        bursts: dict[frozenset[int], int] = {}  # each new burst's frames, for Claude's calls
         conn.execute(
             "DELETE FROM group_members WHERE group_id IN (SELECT id FROM groups WHERE folder_id = ?)", (folder_id,)
         )
@@ -146,6 +182,7 @@ def run_grouping(conn: sqlite3.Connection, folder_id: int) -> GroupStats:
                     (folder_id, scene_id, position, catalog.dumps(info)),
                 )
                 burst_id = int(cur.lastrowid or 0)
+                bursts[frozenset(f.image_id for f in b.frames)] = burst_id
                 position += 1
                 stats.bursts += 1
                 stats.in_bursts += len(b.frames) if len(b.frames) > 1 else 0
@@ -186,5 +223,6 @@ def run_grouping(conn: sqlite3.Connection, folder_id: int) -> GroupStats:
                         "VALUES (?, 'burst', ?, '', ?, NULL, ?)",
                         (r.image_id, VERSION, catalog.dumps(result), now),
                     )
+        _keep_claude_calls(conn, folder_id, calls, bursts)
     stats.seconds = time.perf_counter() - start
     return stats
