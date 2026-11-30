@@ -105,6 +105,14 @@
         contrast. <b>Lens</b> shows the lens and what lensfun has data for; the base profile applies the lens
         corrections. <b>Noise</b> shows the noise reduction the agent chose for the effective ISO.
       </p>
+      <p>
+        Under the tab, <b>History</b> lists every version of the photo's recipe, newest first: when it was made, who
+        made it (the agents in an edit run, you and what you did, Claude and why, your RawTherapee sidecar, a look you
+        chose) and what it changed in each group, before → after, with the values it locked or unlocked. Click its
+        heading to open or close it; the browser remembers which. <b>Go back</b> makes a version's recipe the current
+        one again, locks included, as a new version, so nothing is lost; it is greyed out where the recipe is already
+        the same.
+      </p>
 
       <h3>Buttons</h3>
       <dl>
@@ -113,7 +121,8 @@
           Exposure (±0.15 EV), cooler/warmer (±10 mired; <kbd>&lt;</kbd> <kbd>&gt;</kbd> for ±50 mired) and turn
           (±0.1°, plus ±0.5° buttons; <kbd>Shift</kbd>+click any nudge button for larger steps). Their buttons are on
           their own tabs; the keys work from any tab and open it. The preview updates at once roughly in the browser,
-          and RawTherapee swaps in the real render a moment after you pause.
+          and RawTherapee swaps in the real render a moment after you pause. Any other key or button sends a nudge
+          you just made first, so it acts on the nudged photo.
         </dd>
         <dt>Apply <kbd>A</kbd> · Reset <kbd>R</kbd> · Lock <kbd>L</kbd> · Scene <kbd>S</kbd></dt>
         <dd>
@@ -131,7 +140,11 @@
         <dt>RawTherapee <kbd>E</kbd></dt>
         <dd>Escape hatch: writes the managed <code>.pp3</code> sidecar and opens the NEF in the RawTherapee GUI for full manual edits.</dd>
         <dt>Undo <kbd>Ctrl+Z</kbd></dt>
-        <dd>Restores the photo's previous recipe version.</dd>
+        <dd>
+          Restores the recipe from before the last change (a nudge you just made included), as a new version;
+          pressed again, it puts the change back.
+          To go further back, use <b>Go back</b> in History.
+        </dd>
         <dt>Seen, next <kbd>Space</kbd></dt>
         <dd>Marks the photo reviewed and jumps to the next one in <b>Needs a look</b>.</dd>
       </dl>
@@ -168,7 +181,8 @@
       </p>
       <p class="muted">
         Every change you make is locked automatically, so the next edit run keeps it. Nudges preview roughly at once
-        and the real RawTherapee render replaces them a moment later.
+        and the real RawTherapee render replaces them a moment later. Every change is also a new version in History,
+        where <b>Go back</b> returns to any earlier one.
       </p>
     {/if}
   </div>

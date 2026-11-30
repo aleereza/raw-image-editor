@@ -1,6 +1,6 @@
 # ADR 0023: The review page's edit panel: seven tabs beside the photo
 
-- **Status:** accepted
+- **Status:** accepted; since ADR 0024 the panel lists the recipe's history, its message has a fixed slot, and every action waits for a nudge made before it
 - **Date:** 2026-11-28 (after Phase 3)
 - **Code:** `web/src/review/` (`Review.svelte`, `EditPanel.svelte`, `groups.ts`, `ReviewHelp.svelte`, `api.ts`), `src/rie/review.py` (`SHOWN_EVIDENCE`, `base_profile`), `src/rie/agents/baseline.py` (`lens_name`), `tests/test_review_api.py`, `tests/test_agents.py`
 

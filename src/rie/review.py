@@ -9,6 +9,9 @@ The owner's actions each make a new recipe version and lock what they touch, so 
 ±0.1 degrees), resetting a group to as shot, locking or unlocking a value, and applying a photo's values to its
 whole scene. Every change to a value the app set is also written to `overrides`, the style model's training data
 (plan §4.11).
+
+`history` lists a photo's recipe versions, newest first, each with who made it and what it changed from the version
+before: every value (old → new) by group, and every lock (ADR 0024).
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from .agents import baseline
 from .config import Config
 from .edit import EditRun, PhotoEdit
 from .engine import wbmodel
-from .engine.recipe import DEFAULT_BASE_PROFILE, SCHEMA
+from .engine.recipe import DEFAULT_BASE_PROFILE, PARAMS, SCHEMA
 from .engine.recipe import parse as parse_recipe
 from .render import cached_render
 from .scan.folder import folder_path
@@ -44,6 +47,16 @@ NUDGES = {
 # The measurements the review page shows beside an agent's reason (the noise agent's ISO and the lens it found, on
 # the Noise and Lens tabs); the rest of the evidence stays in the catalog.
 SHOWN_EVIDENCE = ("iso", "effective_iso", "lens", "lensfun")
+# The owner's actions as the history names them: what `change` and `reset` record in a value's provenance, and the
+# locks, which record none.
+ACTIONS = {
+    "nudge": "nudge",
+    "accept": "applied the suggestion",
+    "reset": "reset to as shot",
+    "scene": "applied to the scene",
+    "lock": "locked",
+    "unlock": "unlocked",
+}
 
 
 class ReviewError(RuntimeError):
@@ -236,6 +249,122 @@ def preview_path(conn: sqlite3.Connection, image_id: int, kind: str, cache_root:
     if not path.is_relative_to(cache_root.resolve()) or not path.is_file():
         raise ReviewError(f"photo {image_id}'s {kind} preview is gone")
     return path
+
+
+# --- the recipe's history (ADR 0024) ---------------------------------------------------------------------------
+
+
+def _changes(old: dict[str, Any] | None, new: dict[str, Any]) -> list[dict[str, Any]]:
+    """What a recipe version changed from the one before, by group: each value (old → new) and each lock.
+
+    A group's `old` and `new` are its whole values, so the page can say them in words; `old` is None in the first
+    version. A value that only gained or lost its lock is listed under `locked` or `unlocked`, not as a change.
+    """
+    old_params = (old or {}).get("params") or {}
+    new_params = new.get("params") or {}
+    old_prov = (old or {}).get("provenance") or {}
+    new_prov = new.get("provenance") or {}
+    names = set(old_params) | set(new_params)
+    out: list[dict[str, Any]] = []
+    for group in [g for g in PARAMS if g in names] + sorted(names - set(PARAMS)):
+        before, after = old_params.get(group) or {}, new_params.get(group) or {}
+        keys = set(before) | set(after)
+        order = [n for n in PARAMS.get(group, {}) if n in keys] + sorted(keys - set(PARAMS.get(group, {})))
+        values = [
+            {
+                "name": name,
+                "old": before.get(name),
+                "new": after.get(name),
+                "source": (new_prov.get(f"{group}.{name}") or {}).get("source") if name in after else None,
+            }
+            for name in order
+            if name not in before or name not in after or before[name] != after[name]
+        ]
+        locked: list[str] = []
+        unlocked: list[str] = []
+        for name in [n for n in order if n in after]:
+            was = bool((old_prov.get(f"{group}.{name}") or {}).get("locked"))
+            now = bool((new_prov.get(f"{group}.{name}") or {}).get("locked"))
+            if now != was:
+                (locked if now else unlocked).append(name)
+        if values or locked or unlocked:
+            out.append(
+                {
+                    "group": group,
+                    "old": None if old is None else before,
+                    "new": after,
+                    "values": values,
+                    "locked": locked,
+                    "unlocked": unlocked,
+                }
+            )
+    return out
+
+
+def _made_by(source: str, changes: list[dict[str, Any]], recipe: dict[str, Any]) -> tuple[str, str, str | None]:
+    """Who made a recipe version, in words: (kind, label, why), from its source and what it changed."""
+    provenance = recipe.get("provenance") or {}
+    changed = [provenance.get(f"{c['group']}.{v['name']}") or {} for c in changes for v in c["values"]]
+    kind, _, rest = source.partition(":")
+    if kind == "edit-run":
+        return "agents", f"the agents (edit run {rest})", None
+    if source == SOURCE_OWNER:
+        if changed:
+            actions = [p["action"] for p in changed if p.get("source") == SOURCE_OWNER and p.get("action")]
+        else:  # a lock changes no value and records no action
+            actions = ["lock" if any(c["locked"] for c in changes) else "unlock"] if changes else []
+        words = ", ".join(dict.fromkeys(ACTIONS.get(a, a) for a in actions))
+        return "owner", f"you: {words}" if words else "you", None
+    if source.startswith("human:undo@v"):
+        return "owner", f"you: back to v{source.removeprefix('human:undo@v')}", None
+    if kind == "claude":
+        why = next((p["why"] for p in changed if p.get("source") == source and p.get("why")), None)
+        if rest == "interactive":
+            return "claude", "Claude, asked in Claude Code", why
+        return "claude", f"Claude polish ({rest})" if rest.startswith("edit@") else f"Claude ({rest})", why
+    if source == "rawtherapee-sidecar":
+        return "sidecar", "your RawTherapee sidecar", None
+    if kind == "look":
+        return "look", f"you: look {rest}", None
+    return "other", source, None
+
+
+def _base_profile(recipe: dict[str, Any]) -> str:
+    return (recipe.get("engine") or {}).get("base_profile") or DEFAULT_BASE_PROFILE
+
+
+def history(conn: sqlite3.Connection, image_id: int) -> list[dict[str, Any]]:
+    """Every version of a photo's recipe, newest first: when, who made it, and what it changed (ADR 0024)."""
+    current_version, current = load_recipe(conn, image_id)
+    out: list[dict[str, Any]] = []
+    previous: dict[str, Any] | None = None
+    for row in conn.execute(
+        "SELECT version, recipe, source, at FROM recipe_history WHERE image_id = ? ORDER BY version, id", (image_id,)
+    ):
+        recipe = catalog.loads(row["recipe"], {}) or {}
+        changes = _changes(previous, recipe)
+        kind, label, why = _made_by(str(row["source"]), changes, recipe)
+        base = None
+        if previous is not None and _base_profile(previous) != _base_profile(recipe):
+            base = {"old": _base_profile(previous), "new": _base_profile(recipe)}
+        out.append(
+            {
+                "version": int(row["version"]),
+                "at": row["at"],
+                "source": row["source"],
+                "kind": kind,
+                "label": label,
+                "why": why,
+                "first": previous is None,
+                "current": int(row["version"]) == current_version,
+                "same_as_current": recipe == current,  # going back to it would change nothing
+                "groups": changes,
+                "base_profile": base,
+            }
+        )
+        previous = recipe
+    out.reverse()
+    return out
 
 
 # --- the owner's actions ---------------------------------------------------------------------------------------

@@ -195,6 +195,14 @@ def add_review_routes(
     def accept(image_id: int, body: AcceptRequest, conn: sqlite3.Connection = Depends(db)) -> dict[str, Any]:
         return act(conn, image_id, lambda: review.apply_proposal(conn, image_id, body.group))
 
+    @app.get("/api/photos/{image_id}/history")
+    def recipe_history(image_id: int, conn: sqlite3.Connection = Depends(db)) -> dict[str, Any]:
+        """Every version of the photo's recipe, newest first, with who made it and what it changed (ADR 0024)."""
+        if conn.execute("SELECT 1 FROM images WHERE id = ?", (image_id,)).fetchone() is None:
+            raise HTTPException(404, f"no photo {image_id}")
+        version, _recipe = review.load_recipe(conn, image_id)
+        return {"image_id": image_id, "version": version, "versions": review.history(conn, image_id)}
+
     @app.post("/api/photos/{image_id}/undo")
     def undo(image_id: int, body: UndoRequest | None = None, conn: sqlite3.Connection = Depends(db)) -> dict[str, Any]:
         target = body.version if body is not None else None

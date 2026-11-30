@@ -46,6 +46,43 @@ export interface Edit {
   v: string;
 }
 
+// A photo's recipe history (ADR 0024): every version, newest first, with who made it and what it changed.
+export interface HistoryValue {
+  name: string;
+  old: unknown; // null when the version added the value
+  new: unknown; // null when it removed the value
+  source: string | null; // who set the new value (its provenance)
+}
+
+export interface HistoryGroup {
+  group: string;
+  old: Record<string, unknown> | null; // the group's values before; null in the first version
+  new: Record<string, unknown>;
+  values: HistoryValue[];
+  locked: string[]; // values the version locked, or unlocked
+  unlocked: string[];
+}
+
+export interface RecipeVersion {
+  version: number;
+  at: string;
+  source: string; // as recipe_history stores it, such as edit-run:3 or human:review
+  kind: "agents" | "owner" | "claude" | "sidecar" | "look" | "other";
+  label: string; // the source in words, such as "you: nudge"
+  why: string | null; // Claude's reason
+  first: boolean;
+  current: boolean;
+  same_as_current: boolean; // going back to it would change nothing
+  groups: HistoryGroup[];
+  base_profile: { old: string; new: string } | null;
+}
+
+export interface RecipeHistory {
+  image_id: number;
+  version: number;
+  versions: RecipeVersion[];
+}
+
 export interface LookDef {
   id: string;
   name: string;
@@ -117,6 +154,7 @@ export const reviewApi = {
   reset: (id: number, group: string) => request<Edit>("POST", `/api/photos/${id}/reset`, { group }),
   accept: (id: number, group: string) => request<Edit>("POST", `/api/photos/${id}/accept`, { group }),
   undo: (id: number, version?: number) => request<Edit>("POST", `/api/photos/${id}/undo`, { version: version ?? null }),
+  history: (id: number) => request<RecipeHistory>("GET", `/api/photos/${id}/history`),
   lock: (id: number, key: string, locked: boolean) => request<Edit>("POST", `/api/photos/${id}/lock`, { key, locked }),
   reviewed: (id: number, reviewed: boolean) => request<Edit>("POST", `/api/photos/${id}/reviewed`, { reviewed }),
   scene: (id: number, groups: string[]) =>
