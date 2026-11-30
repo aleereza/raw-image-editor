@@ -666,6 +666,10 @@ def test_phase3_api_routes_and_cli_status(tmp_path, monkeypatch, capsys):
     photos = client.get(f"/api/folders/{seed['folder_id']}/photos").json()
     assert photos[1]["burst"]["claude"]["is_best"] is True
     assert photos[0]["burst"]["claude"]["reject"] is True
+    sort_conn = catalog.connect(cfg.catalog_path)
+    piles.sort_folder(sort_conn, seed["folder_id"])  # as after `rie claude cull`
+    sort_conn.close()
+    assert client.get(f"/api/folders/{seed['folder_id']}/photos").json()[1]["reason"] == "Claude: #2 eyes open"
 
     ed = client.get(f"/api/folders/{seed['folder_id']}/edits").json()
     assert ed["edits"][0]["can_undo"] is True
@@ -688,6 +692,12 @@ def test_phase3_api_routes_and_cli_status(tmp_path, monkeypatch, capsys):
     assert toggled["claude"] is False
     blocked = client.post(f"/api/folders/{seed['folder_id']}/claude/cull", json={})
     assert blocked.status_code == 409
+    # Switched off, the folder is sorted again without Claude's calls, and the culling view no longer shows them.
+    photos = client.get(f"/api/folders/{seed['folder_id']}/photos").json()
+    assert all(p["burst"]["claude"] is None for p in photos)
+    assert not any(p["reason"].startswith("Claude") for p in photos)
+    client.patch(f"/api/folders/{seed['folder_id']}/claude", json={"enabled": True})
+    assert client.get(f"/api/folders/{seed['folder_id']}/photos").json()[1]["reason"] == "Claude: #2 eyes open"
 
     # CLI `rie claude status` works cleanly against a config file.
     cfg_toml = tmp_path / "test-config.toml"

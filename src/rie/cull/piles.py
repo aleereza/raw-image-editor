@@ -3,7 +3,8 @@
 The rules give each photo a suggestion, a kind and a reason. When a personal model is active, its probability that
 the owner rejects the photo replaces the rules' confidence; where model and rules point different ways, the photo
 is the owner's call. A photo goes to an automatic pile only when its kind is set to automatic on the trust dial and
-the probability is at least 0.8 (reject) or at most 0.2 (keep).
+the probability is at least 0.8 (reject) or at most 0.2 (keep). Claude's call on a burst counts once (ADR 0025): in
+the model's probability when the active model weighs it, else as ADR 0022's re-sort (`with_claude`).
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from dataclasses import dataclass, field
 
 from .. import catalog
 from ..analysis import focus, sharpness
-from . import KINDS, rules
+from . import KINDS, claude, rules
 from . import model as model_mod
 
 AUTO_REJECT = 0.8
@@ -47,6 +48,41 @@ def pile_for(decision: str, kind: str, probability: float, modes: dict[str, str]
     if decision == "keep" and probability <= AUTO_KEEP:
         return "auto_keep"
     return "your_call"
+
+
+def with_claude(
+    call: claude.BurstCall,
+    image_id: int,
+    best_position: int,
+    decision: str,
+    kind: str,
+    reason: str,
+    pile: str,
+    *,
+    weighed: bool,
+) -> tuple[str, str, str, str]:
+    """A photo's decision, kind, reason and pile once Claude's call on its burst is taken into account.
+
+    Claude's call counts once (ADR 0025). When the active model weighs it (`weighed`), the probability already holds
+    it, so it changes no decision or kind: the reason adds Claude's view, and where Claude's call points the other
+    way from the app's, the photo is the owner's call. Otherwise it applies as ADR 0022 has it: Claude's pick becomes
+    a keep, and the frames it would reject or the app would keep become rejects, all for the owner to decide, except
+    that a frame the app already rejects on its own keeps its pile. Either way a hard technical auto-reject stays as
+    it is. `best_position` is where Claude's pick is in the burst.
+    """
+    if pile == "auto_reject" and kind == "technical":
+        return decision, kind, reason, pile
+    if weighed:
+        reason = "; ".join(part for part in (reason, call.view(image_id, best_position)) if part)
+        return decision, kind, reason, pile if decision == call.says(image_id) else "your_call"
+    if image_id == call.best:
+        return "keep", "expression", f"Claude: {call.reason}", "your_call"
+    if image_id in call.rejects:
+        reason = f"Claude would reject (#{best_position} is better): {call.reason}"
+        return "reject", "expression", reason, pile if pile == "auto_reject" else "your_call"
+    if decision == "keep":
+        return "reject", "expression", f"Claude prefers #{best_position}: {call.reason}", "your_call"
+    return decision, kind, reason, pile
 
 
 def folder_inputs(conn: sqlite3.Connection, folder_id: int) -> list[dict]:
@@ -111,6 +147,11 @@ def sort_folder(conn: sqlite3.Connection, folder_id: int) -> SortStats:
         b = item["burst"]
         if b.get("burst_id") is not None:
             frames_by_burst.setdefault(b["burst_id"], {})[item["image_id"]] = (b.get("rank", 1), b.get("position", 1))
+    calls = claude.folder_calls(conn, folder_id)
+    burst_calls = [
+        calls.get(int(item["burst"]["burst_id"])) if item["burst"].get("burst_id") is not None else None
+        for item in inputs
+    ]
     suggestions = [
         rules.suggest(
             item["meta"],
@@ -123,29 +164,23 @@ def sort_folder(conn: sqlite3.Connection, folder_id: int) -> SortStats:
         )
         for item in inputs
     ]
+    for item, s, call in zip(inputs, suggestions, burst_calls, strict=True):
+        # Stored with the suggestion, so Done culling trains on the values the model sees here (ADR 0025).
+        s.features.update(claude.features(call, item["image_id"]))
     probabilities = [s.reject_probability for s in suggestions]
     active = model_mod.active_model(conn)
+    weighed = False
     if active is not None:
         stats.model, clf = active
         probabilities = model_mod.predict(clf, [s.features for s in suggestions])
+        weighed = model_mod.weighs_claude(conn)
     modes = trust_modes(conn)
-    claude_bursts = {
-        int(r["burst_id"]): {
-            "best_image_id": int(r["best_image_id"]),
-            "reject_ids": set(catalog.loads(r["reject_ids"], [])),
-            "reason": str(r["reason"]),
-        }
-        for r in conn.execute(
-            "SELECT burst_id, best_image_id, reject_ids, reason FROM burst_suggestions WHERE folder_id = ?",
-            (folder_id,),
-        )
-    }
     now = catalog.now()
     with catalog.transaction(conn):
         conn.execute(
             "DELETE FROM suggestions WHERE image_id IN (SELECT id FROM images WHERE folder_id = ?)", (folder_id,)
         )
-        for item, s, p in zip(inputs, suggestions, probabilities, strict=True):
+        for item, s, p, call in zip(inputs, suggestions, probabilities, burst_calls, strict=True):
             decision, kind, reason = s.decision, s.kind, s.reason
             if active is not None and (p >= 0.5) != (decision == "reject"):
                 # The model disagrees with the rules: the owner decides, told what each thinks.
@@ -154,25 +189,18 @@ def sort_folder(conn: sqlite3.Connection, folder_id: int) -> SortStats:
                 pile = "your_call"
             else:
                 pile = pile_for(decision, kind, p, modes)
-            burst_id = item["burst"].get("burst_id")
-            cb = claude_bursts.get(int(burst_id)) if burst_id is not None else None
-            # Claude's burst suggestion refines expression/moment calls without overriding hard technical auto-rejects
-            # and stays a suggestion (your_call) unless the owner enables expression automation.
-            if cb is not None and burst_id is not None and not (pile == "auto_reject" and kind == "technical"):
-                frames = frames_by_burst.get(int(burst_id), {})
-                best_pos = frames.get(cb["best_image_id"], (1, 1))[1]
-                if item["image_id"] == cb["best_image_id"]:
-                    decision, kind = "keep", "expression"
-                    reason = f"Claude: {cb['reason']}"
-                    pile = "your_call"
-                elif item["image_id"] in cb["reject_ids"]:
-                    decision, kind = "reject", "expression"
-                    reason = f"Claude would reject (#{best_pos} is better): {cb['reason']}"
-                    pile = "your_call" if pile != "auto_reject" else pile
-                elif decision == "keep":
-                    decision, kind = "reject", "expression"
-                    reason = f"Claude prefers #{best_pos}: {cb['reason']}"
-                    pile = "your_call"
+            if call is not None:
+                frames = frames_by_burst.get(int(item["burst"]["burst_id"]), {})
+                decision, kind, reason, pile = with_claude(
+                    call,
+                    item["image_id"],
+                    frames.get(call.best, (1, 1))[1],
+                    decision,
+                    kind,
+                    reason,
+                    pile,
+                    weighed=weighed,
+                )
             stats.piles[pile] += 1
             stats.photos += 1
             conn.execute(

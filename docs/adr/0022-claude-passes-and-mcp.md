@@ -1,6 +1,6 @@
 # ADR 0022: Claude Code passes, stdio MCP server, and taste notes
 
-- **Status:** accepted
+- **Status:** accepted; since ADR 0025, Claude's burst calls are features of the personal model, a model that weighs them takes the place of the re-sort below, and a folder whose Claude switch is off is sorted and shown without them
 - **Date:** 2026-11-28 (Phase 3)
 - **Code:** `src/rie/catalog/migrations/0003_phase3.sql`, `src/rie/assistant/`, `src/rie/mcp/`, `src/rie/api/claude_api.py`, `src/rie/api/app.py`, `src/rie/api/review_api.py`, `src/rie/cull/piles.py`, `src/rie/review.py`, `src/rie/looklab.py`, `src/rie/cli.py`, `web/taste.html`, `web/src/taste/`, `web/src/App.svelte`, `web/src/components/Compare.svelte`, `web/src/components/Folders.svelte`, `web/src/review/`, `tests/test_assistant.py`
 
