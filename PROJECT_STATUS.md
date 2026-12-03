@@ -1,8 +1,23 @@
 # Project status
 
-Last updated: 2026-11-29
+Last updated: 2026-12-02
 
 The state of the code. Notes about one installation, such as its photo drive and sample set, belong in the Git-ignored `local/` folder.
+
+## Phase 4: learning in the background (in progress, merged into master as it is built)
+
+Phase 4 (plan §10, §4.11) is built in parts, each merged into `master` when it is finished. The owner does nothing just for the learning: the app learns from normal culling and editing, and asks on the Taste page when it has enough data to change something (ADR 0028). The first run of this code moves the catalog to schema 4 (migration `0004_phase4.sql`), so an older checkout cannot open it afterwards.
+
+- **Learners run by themselves (`src/rie/learning.py`):** after Done culling (once the personal model has retrained), after an export (the job in `rie serve` and `rie export`), after a change to the trust dial and when `rie serve` starts. A learner with enough data, whose change agrees with the owner's own calls, files an item in `learned`: a sentence with its numbers, the change and a short action. Nothing changes until the owner accepts it. Not now waits until the learner has seen more (for the trust dial, another Done culling), Never doesn't ask again until the owner asks for it again, and an item that no longer holds is withdrawn until it holds again.
+- **Where it shows:**
+  - a badge on the Taste link of the folders, culling and review pages, counting the ready items and Claude's pending taste proposals, with a tooltip that says which;
+  - a line in Done culling's dialog when something has become ready;
+  - Ready for you at the top of the Taste page, with each item's Accept, Not now and Never buttons, Still learning (how far each learner is from asking) and Your answers (with Ask me now).
+- **`rie learn`** runs the learners and lists what is ready and what they are still learning. `rie export` says when an export has made something ready.
+- **API:** `GET /api/learning` and `POST /api/learning/{id}` (`accept`, `later`, `never`, `again`); `/api/status` has `learning_ready`, `/api/taste` has `learning`, and Done culling's answer has `learning.ready`.
+- **Learners so far:** the trust dial (ADR 0009's rule: a kind on "suggest" whose suggestions matched the owner's final call on at least 95 % of at least 20 photos of the last three culled folders); its item replaces the proposal notice the trust-dial card had. The personal culling model keeps retraining after each Done culling as before, and Claude's burst calls are three of its features (ADRs 0025 and 0026); a new model version is not a knob, so it files no item.
+- **On the owner's catalog** (read-only, 2026-12-02): nothing is ready. Over the two culled folders, the owner's final call matched the app's suggestion on 15 of 29 photos (52 %) for expression and moment, 1 of 1 for closed eyes and 2 of 2 for composition.
+- **Limits:** Claude's passes stay manual (ADR 0022) and are not part of the background learning. What Claude's burst calls add to the model's agreement, and how often the owner keeps Claude's pick (plan §4.4: 60 % of bursts), can be read from the outcomes once a folder is culled after `rie claude cull`.
 
 ## Phase 3: Claude passes, MCP server and taste notes (built, merged into master)
 
@@ -168,13 +183,13 @@ Measured on the reference machine (Ryzen 7 3700X, 32 GB) with the 29 sample NEFs
   - a noise floor per ISO bucket, and depth of field from the focus distance;
   - per-scene smile weights;
   - Playwright smoke tests in the test suite (the UI was checked with a scratch script in headless Chromium).
-- **Phase 4:** widening the trust dial, suggesting looks per scene, evolving looks from repeated nudges, editing style memory from `overrides`, and systemd packaging. Built so far: Claude's burst calls as features of the personal culling model (ADR 0025), not yet tried on a folder the owner culled after `rie claude cull`; what they add to the model's agreement, and how often the owner keeps Claude's pick (plan §4.4: 60 % of bursts), can be read from the outcomes once one is.
+- **Phase 4, the rest:** edit adjustments per kind of scene from the owner's changes to edits (style memory v1), suggesting a look per scene, updating looks from repeated nudges, style memory v2, the pairwise burst ranker, a performance pass, resumable jobs and a systemd user service.
 - **Phase 3 checks that need a live run on the owner's account:** burst-pick agreement on a real shoot, actual Claude plan usage share per folder, edit-pass override reduction on real shoots, and interactive `rie mcp` scene edit verification in Claude Code.
 
 ## Next steps
 
-1. **Use on real shoots and iterate from feedback (ADR 0027):** cull, edit, review and export real shoot folders so the personal culling model trains, taste notes accumulate, Claude usage and override rates are measured, and any recurring misses feed targeted rule or agent updates.
-2. **Phase 4:** widen the trust dial from real-shoot agreement, suggest looks per scene, evolve looks from repeated nudges, build editing style memory from `overrides`, and add systemd packaging.
+1. **Use on real shoots at the owner's own pace (ADRs 0027 and 0028):** cull, edit, review and export real shoot folders. The personal culling model trains, taste notes accumulate, Claude usage and override rates are measured, recurring misses feed targeted rule or agent updates, and the Taste link's badge says when a learner is ready to change something.
+2. **Phase 4, next parts:** edit adjustments per kind of scene, looks per scene and looks updated from repeated nudges, each filing ready items like the trust dial; then the pairwise burst ranker, the performance pass, resumable jobs and a systemd user service.
 
 ## Known limits
 

@@ -489,10 +489,14 @@ def _pile_call(pile: str | None) -> str | None:
     return {"auto_reject": "reject", "auto_keep": "keep"}.get(pile or "")
 
 
-def trust_proposals(
+def trust_agreement(
     conn: sqlite3.Connection, *, folders: int = 3, minimum: int = 20, target: float = 0.95
 ) -> list[dict]:
-    """Kinds on "suggest" whose suggestions matched the owner's final call at least 95% of the time recently."""
+    """How well each kind on "suggest" matched the owner's final call over the last culled folders.
+
+    A kind is ready to go automatic when its suggestions matched the final call at least `target` of the time on at
+    least `minimum` photos of the last `folders` culled folders; only the owner switches it (plan §4.4).
+    """
     modes = {r["kind"]: r["mode"] for r in conn.execute("SELECT kind, mode FROM trust")}
     recent = [
         r[0]
@@ -500,18 +504,41 @@ def trust_proposals(
             "SELECT id FROM folders WHERE culled_at IS NOT NULL ORDER BY culled_at DESC LIMIT ?", (folders,)
         )
     ]
-    if not recent:
-        return []
     marks = ",".join("?" * len(recent))
-    proposals = []
+    out = []
     for kind in KINDS:
         if modes.get(kind) == "automatic":
             continue
-        row = conn.execute(
-            f"SELECT COUNT(*), SUM(suggestion = final) FROM cull_outcomes WHERE kind = ? AND folder_id IN ({marks})",
-            [kind, *recent],
-        ).fetchone()
-        total, agreed = row[0], row[1] or 0
-        if total >= minimum and agreed / total >= target:
-            proposals.append({"kind": kind, "agreement": agreed / total, "photos": total, "folders": len(recent)})
-    return proposals
+        total, agreed = 0, 0
+        if recent:
+            row = conn.execute(
+                "SELECT COUNT(*), SUM(suggestion = final) FROM cull_outcomes "
+                f"WHERE kind = ? AND folder_id IN ({marks})",
+                [kind, *recent],
+            ).fetchone()
+            total, agreed = int(row[0]), int(row[1] or 0)
+        share = agreed / total if total else 0.0
+        out.append(
+            {
+                "kind": kind,
+                "agreement": share,
+                "agreed": agreed,
+                "photos": total,
+                "folders": len(recent),
+                "ready": total >= minimum and share >= target,
+                "minimum": minimum,
+                "target": target,
+            }
+        )
+    return out
+
+
+def trust_proposals(
+    conn: sqlite3.Connection, *, folders: int = 3, minimum: int = 20, target: float = 0.95
+) -> list[dict]:
+    """Kinds on "suggest" whose suggestions matched the owner's final call at least 95% of the time recently."""
+    return [
+        {"kind": a["kind"], "agreement": a["agreement"], "photos": a["photos"], "folders": a["folders"]}
+        for a in trust_agreement(conn, folders=folders, minimum=minimum, target=target)
+        if a["ready"]
+    ]

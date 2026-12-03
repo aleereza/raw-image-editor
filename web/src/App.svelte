@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, onReachability, type Job, type Photo } from "./lib/api";
+  import { api, onReachability, tasteTitle, waiting, type Job, type Photo } from "./lib/api";
   import { subscribeJobs } from "./lib/events";
   import { startTiming, isDecoded, load } from "./lib/images";
   import { urls } from "./lib/api";
@@ -584,8 +584,8 @@
     {:else}
       <span class="spacer"></span>
     {/if}
-    <a class="nav-link" href="/taste.html" title="Edit taste notes, Claude proposals, trust dial and agreement">
-      Taste{#if ui.status?.pending_taste_proposals} <span class="badge warn">{ui.status.pending_taste_proposals}</span>{/if}
+    <a class="nav-link" href="/taste.html" title={tasteTitle(ui.status)}>
+      Taste{#if waiting(ui.status)} <span class="badge warn">{waiting(ui.status)}</span>{/if}
     </a>
     {#each running as job}
       <span class="job" title={job.path}>{job.step || "queued"} {job.total ? `${job.done}/${job.total}` : ""}</span>

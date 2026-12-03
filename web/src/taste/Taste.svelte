@@ -1,11 +1,13 @@
 <script lang="ts">
-  // Dedicated Taste page (/taste.html, plan §6.6): edit taste.md, quick "tell the app" notes, approve/edit/dismiss
-  // Claude's taste proposals, manage trust-dial switches & personal model versions, and inspect agreement + Claude runs.
+  // Dedicated Taste page (/taste.html, plan §6.6): what the app learned and is ready to change once the owner agrees
+  // (ADR 0028), edit taste.md, quick "tell the app" notes, approve/edit/dismiss Claude's taste proposals, manage
+  // trust-dial switches & personal model versions, and inspect agreement + Claude runs.
   import { onMount } from "svelte";
   import { subscribeJobs, type JobEvent } from "../lib/events";
-  import { tasteApi, type TasteData, type TasteProposal } from "./api";
+  import { tasteApi, type LearnedDecision, type LearnedItem, type TasteData, type TasteProposal } from "./api";
 
   const KINDS = ["technical", "duplicates", "eyes", "expression", "composition"] as const;
+  const ANSWERS: Record<string, string> = { accepted: "accepted", later: "not now", never: "never" };
 
   let data = $state<TasteData | null>(null);
   let loading = $state(true);
@@ -85,6 +87,21 @@
       () => tasteApi.decideProposal(p.id, action, action === "approve" ? edited : undefined),
       async () => {
         message = action === "approve" ? "Approved and added to taste.md." : "Proposal dismissed.";
+        await load();
+      },
+    );
+  }
+
+  function answer(item: LearnedItem, decision: LearnedDecision) {
+    run(
+      () => tasteApi.decideLearned(item.id, decision),
+      async (res) => {
+        message = {
+          accept: `Done: ${item.action.charAt(0).toLowerCase()}${item.action.slice(1)}.`,
+          later: "Not now: the app asks again once it has learned more.",
+          never: "The app won't ask about this again.",
+          again: res.item.state === "ready" ? "It's waiting for your answer again." : "That no longer holds, so there is nothing to ask.",
+        }[decision];
         await load();
       },
     );
@@ -191,6 +208,52 @@
     <p class="loading-state muted">Loading taste notes, trust dial, and folder history…</p>
   {:else if data}
     <main>
+      <section class="card" class:waiting={data.learning.ready.length > 0}>
+        <h2>Ready for you ({data.learning.ready.length})</h2>
+        <p class="muted">The app learns from your culling and your edits as you go. When it has learned enough to change something, it asks here, and nothing changes until you say so.</p>
+        {#if data.learning.ready.length}
+          <ul class="learned">
+            {#each data.learning.ready as item (item.id)}
+              <li>
+                <span>{item.title}</span>
+                <div class="row">
+                  <button class="primary" disabled={busy} onclick={() => answer(item, "accept")}>{item.action}</button>
+                  <button disabled={busy} onclick={() => answer(item, "later")} title="Ask again once the app has learned more">Not now</button>
+                  <button disabled={busy} onclick={() => answer(item, "never")} title="Don't ask about this again">Never</button>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p>Nothing to decide right now.</p>
+        {/if}
+        {#if data.learning.learning.length}
+          <details class="history">
+            <summary class="muted">Still learning ({data.learning.learning.length})</summary>
+            <ul>
+              {#each data.learning.learning as text (text)}
+                <li class="muted">{text}</li>
+              {/each}
+            </ul>
+          </details>
+        {/if}
+        {#if data.learning.decided.length}
+          <details class="history">
+            <summary class="muted">Your answers ({data.learning.decided.length})</summary>
+            <ul>
+              {#each data.learning.decided as item (item.id)}
+                <li class="muted">
+                  <span class="badge">{ANSWERS[item.state] ?? item.state}</span> {item.title}
+                  {#if item.state === "later" || item.state === "never"}
+                    <button class="small" disabled={busy} onclick={() => answer(item, "again")}>Ask me now</button>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          </details>
+        {/if}
+      </section>
+
       <section class="card">
         <h2>Tell the app</h2>
         <p class="muted">Add a plain-language preference directly to <code>{data.path}</code>. Claude reads these notes in culling and editing passes.</p>
@@ -249,16 +312,7 @@
 
       <section class="card">
         <h2>Trust dial &amp; personal culling model</h2>
-        {#if data.trust.proposals.length}
-          <div class="notice">
-            {#each data.trust.proposals as tp (tp.kind)}
-              <div class="row">
-                <span><b>{tp.kind}</b> agreed {Math.round(tp.agreement * 100)}% over {tp.photos} photos ({tp.folders} folders).</span>
-                <button class="primary" disabled={busy} onclick={() => toggleTrust(tp.kind, "suggest")}>Switch to automatic</button>
-              </div>
-            {/each}
-          </div>
-        {/if}
+        <p class="muted">A kind of decision that agrees with you well enough shows under Ready for you; you can also switch any kind here.</p>
         <div class="trust-grid">
           {#each KINDS as kind (kind)}
             {@const mode = data.trust.modes[kind] ?? "suggest"}
@@ -381,7 +435,11 @@
   .examples { font-size: 12px; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .history ul { margin: 6px 0 0; padding-left: 18px; }
-  .notice { border: 1px solid var(--accent); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .card.waiting { border-color: var(--accent); }
+  .learned { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  .learned li { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+  .history li { margin: 4px 0; }
+  button.small { font-size: 12px; padding: 1px 8px; margin-left: 6px; }
   .trust-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
   .trust-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
   button.on { border-color: var(--keep); color: var(--keep); }

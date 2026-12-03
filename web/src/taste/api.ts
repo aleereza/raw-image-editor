@@ -72,6 +72,29 @@ export interface ClaudeRun {
   finished_at: string | null;
 }
 
+/** Something the app learned in the background and is ready to change once the owner agrees (ADR 0028). */
+export interface LearnedItem {
+  id: number;
+  learner: string;
+  key: string;
+  state: "ready" | "accepted" | "later" | "never" | "withdrawn";
+  title: string;
+  action: string;
+  evidence: Record<string, unknown>;
+  change: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  decided_at: string | null;
+}
+
+export interface Learning {
+  ready: LearnedItem[];
+  learning: string[]; // how far each learner is on what it cannot suggest yet
+  decided: LearnedItem[];
+}
+
+export type LearnedDecision = "accept" | "later" | "never" | "again";
+
 export interface TasteData {
   notes: string;
   path: string;
@@ -84,6 +107,7 @@ export interface TasteData {
   folders: FolderAgreement[];
   runs: ClaudeRun[];
   claude: { enabled: boolean; model: string };
+  learning: Learning;
 }
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -124,4 +148,6 @@ export const tasteApi = {
     request<{ modes: Record<string, string> }>("POST", "/api/trust", { kind, mode }),
   activateModel: (id: number) => request<{ ok: boolean }>("POST", `/api/models/${id}/activate`),
   draftTaste: (folderId: number) => request<{ id: number }>("POST", `/api/folders/${folderId}/claude/taste`),
+  decideLearned: (id: number, decision: LearnedDecision) =>
+    request<Learning & { item: LearnedItem }>("POST", `/api/learning/${id}`, { decision }),
 };

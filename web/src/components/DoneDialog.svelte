@@ -47,6 +47,9 @@
       <p>Moved <b>{result.trashed}</b> rejects ({result.files} files, {result.size}) to the drive's trash. {result.kept} photos are kept.</p>
       {#if result.errors.length}<p class="error">Not moved: {result.errors.join("; ")}</p>{/if}
       {#if result.model}<p class="muted">Personal model: {result.model.promoted ? "updated" : "not updated"} — {result.model.note}</p>{/if}
+      {#if result.learning?.ready}
+        <p>The app has learned enough to change {result.learning.ready === 1 ? "something" : `${result.learning.ready} things`}; it waits for your OK on the <a href="/taste.html">Taste page</a>.</p>
+      {/if}
       <p class="muted">The folders page can restore them; your file manager's Trash can too.</p>
     {:else if preview}
       <p><b>{preview.rejects}</b> rejects ({preview.files} files with their camera JPEGs and sidecars, {preview.size}) will move to the drive's trash, which only you empty.</p>

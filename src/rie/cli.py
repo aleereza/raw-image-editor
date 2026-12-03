@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import catalog, config, drive, locations, safety
+from . import catalog, config, drive, learning, locations, safety
 from .assistant import AssistantError
 from .cull import actions
 from .cull.actions import CullError
@@ -85,6 +85,10 @@ def build_parser() -> argparse.ArgumentParser:
     ex.add_argument("folder", type=Path, help="the shoot folder, edited before with `rie edit`")
     ex.add_argument("--photo", action="append", help="only this photo, by file name (repeat for more)")
     ex.add_argument("--workers", type=int, default=3, help="renders at a time (default 3)")
+
+    commands.add_parser(
+        "learn", help="let the app learn from the catalog, and list what it is ready to change once you agree"
+    )
 
     ev = commands.add_parser(
         "eval", help="compare the agents with the owner's edits in RawTherapee sidecars (reads the folders only)"
@@ -407,6 +411,7 @@ def cmd_export(args: argparse.Namespace, cfg: config.Config) -> int:
             ids = [r["id"] for r in rows]
         result = export_folder(conn, cfg, folder_id, image_ids=ids, workers=args.workers, progress=_progress)
         catalog.backup(conn, cfg.paths.data)
+        waiting = learning.run(conn)  # the folder's edits are final now (ADR 0028)
     finally:
         conn.close()
     print(
@@ -416,7 +421,30 @@ def cmd_export(args: argparse.Namespace, cfg: config.Config) -> int:
     )
     for error in result.errors[:10]:
         print(f"  {error}", file=sys.stderr)
+    if waiting:
+        print(f"{len(waiting)} ready to adjust: see `rie learn`, or the Taste page in `rie serve`")
     return 1 if result.failed else 0
+
+
+def cmd_learn(cfg: config.Config) -> int:
+    """Run the learners and list what waits for the owner's answer, and how far they are on the rest (ADR 0028)."""
+    conn = catalog.connect(cfg.catalog_path)
+    try:
+        learning.run(conn)
+        overview = learning.overview(conn)
+    finally:
+        conn.close()
+    if overview["ready"]:
+        print("Ready for you (answer on the Taste page in `rie serve`):")
+        for item in overview["ready"]:
+            print(f"  {item['title']} → {item['action']}?")
+    else:
+        print("Nothing is ready to change yet; the app keeps learning from your culling and edits.")
+    if overview["learning"]:
+        print("Still learning:")
+        for text in overview["learning"]:
+            print(f"  {text}")
+    return 0
 
 
 def cmd_eval(args: argparse.Namespace, cfg: config.Config) -> int:
@@ -579,6 +607,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_eval(args, cfg)
         if args.command == "export":
             return cmd_export(args, cfg)
+        if args.command == "learn":
+            return cmd_learn(cfg)
         if args.command == "mcp":
             return cmd_mcp(args, cfg)
         if args.command == "claude":

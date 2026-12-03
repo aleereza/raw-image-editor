@@ -88,6 +88,7 @@ export interface Status {
   photos_root: string | null;
   claude?: { enabled: boolean; model: string };
   pending_taste_proposals?: number;
+  learning_ready?: number;
 }
 
 export interface Face {
@@ -136,6 +137,22 @@ export interface Job {
   total: number;
   message: string;
   folder_id: number | null;
+}
+
+type Waiting = Pick<Status, "pending_taste_proposals" | "learning_ready"> | null | undefined;
+
+/** What waits for the owner on the Taste page: what the app learned (ADR 0028) and Claude's taste-note proposals. */
+export function waiting(status: Waiting): number {
+  return (status?.learning_ready ?? 0) + (status?.pending_taste_proposals ?? 0);
+}
+
+export function tasteTitle(status: Waiting): string {
+  const parts: string[] = [];
+  const learned = status?.learning_ready ?? 0;
+  const proposals = status?.pending_taste_proposals ?? 0;
+  if (learned) parts.push(`${learned} learned ${learned === 1 ? "change waits" : "changes wait"} for your OK`);
+  if (proposals) parts.push(`${proposals} taste-note ${proposals === 1 ? "proposal" : "proposals"} from Claude`);
+  return parts.length ? `Taste: ${parts.join("; ")}` : "Taste: what the app learned, taste notes, the trust dial and agreement";
 }
 
 // Called with false when a request cannot reach the server at all, and with true when one gets through.
@@ -195,7 +212,15 @@ export const api = {
       open_bursts: number;
     }>("GET", `/api/folders/${id}/done`),
   done: (id: number) =>
-    request<{ trashed: number; files: number; size: string; kept: number; errors: string[]; model: { promoted: boolean; note: string } | null }>(
+    request<{
+      trashed: number;
+      files: number;
+      size: string;
+      kept: number;
+      errors: string[];
+      model: { promoted: boolean; note: string } | null;
+      learning?: { ready: number };
+    }>(
       "POST",
       `/api/folders/${id}/done`,
     ),

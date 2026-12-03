@@ -477,10 +477,12 @@ Most of your feedback comes from simply culling and reviewing as usual: the app 
   1. per-scene biases, such as "+0.2 EV on indoor portraits";
   2. nearest neighbors over your accepted edits: "edit it like the similar photos I already finished";
   3. gradient-boosted models for parameter changes.
+- **In the background (ADR 0028):** you never do anything just for the learning. The learners look at the catalog after Done culling, after an export and when the server starts. When one has enough data to change something, it asks once on the Taste page, with the numbers behind it, and the Taste link gets a badge. You accept, say not now (it asks again once it has learned more) or never.
 
 **Guardrails**
 - A new model version replaces the old one only if replaying your recent folders shows that it agrees with you at least as well. Every version is kept, so a worse one can be rolled back.
 - The trust dial (§4.4) only goes automatic with your OK.
+- Nothing a learner finds changes the app until you accept it.
 
 ### 4.12 Developing your own looks
 
@@ -547,7 +549,7 @@ Claude runs through **Claude Code on your existing account**, with no API key an
 3. **Burst compare:** 2–6 frames side by side, plus **face strips** with one row per person and one column per frame. Each strip is a 100% crop with eyes, smile and sharpness badges, so finding the frame where everyone looks right takes one glance. Claude's suggested frame is marked. Picking a frame rejects the others and moves an earlier keep; Shift keeps more than one.
 4. **Review:** everything you kept, with a "needs a look" filter and before/after. Beside the photo, a panel has a tab for each recipe group (white balance, exposure, tone, colour, straighten, lens, noise) with its values, the agent's reason and confidence, e.g. "WB 5450 K · 82% · gray-edge and skin agree", and Claude's change (ADR 0023). From there you can nudge, reset to as-shot, lock, apply to the burst or scene, or open the photo in RawTherapee. Under the tabs, the recipe's history lists every version with who made it and what it changed, and goes back to any of them (ADR 0024).
 5. **Export:** one button that writes full-size JPEGs of everything you kept into `jpg/` inside the folder, with metadata (artist/copyright) and progress.
-6. **Taste:** your taste notes (editable), Claude's proposed changes to approve, the trust-dial switches, and how well the app agreed with you, folder by folder.
+6. **Taste:** what the app has learned and is ready to change once you agree (ADR 0028), your taste notes (editable), Claude's proposed changes to approve, the trust-dial switches, and how well the app agreed with you, folder by folder.
 7. **Look lab:** side-by-side variations to pick from, your saved looks, and which look goes with which scene (§4.12).
 
 **Keyboard (draft)**
@@ -753,8 +755,10 @@ Built on branch `claude/phase-1-culling` and merged into `master`. ADRs 0007–0
   - a plain-language request from Claude Code lands on a scene and is reviewed in the UI.
 
 ### Phase 4 — Keep learning (~2 weeks, then ongoing)
-- Editing taste: suggesting a look per scene, updating looks from your repeated nudges, and style memory v1/v2 from your edit overrides.
-- Culling: retrain after every folder, widen the trust dial as each kind of decision earns it, and roll back any model version that agrees with you less.
+You keep culling and editing at your own pace and do nothing just for the learning (ADR 0028). The learners run in the background, and each asks on the Taste page once it has enough data to change something.
+- In the background: learners run after Done culling, after an export and when the server starts; a ready change waits on the Taste page, with a badge on the Taste link, until you accept it, say not now or say never. Built, with the trust dial as the first learner.
+- Editing taste: adjustments per kind of scene from your changes to edits (style memory v1), suggesting a look per scene, updating looks from your repeated nudges, then style memory v2 from your accepted edits.
+- Culling: retrain after every folder and roll back any model version that agrees with you less (built in Phase 1), widen the trust dial as each kind of decision earns it (built: the trust dial asks when a kind is ready), Claude's burst calls as features of the model (ADRs 0025 and 0026), and the pairwise burst ranker.
 - Performance pass (GPU batching, pool sizes), resumable jobs, packaging (systemd user service).
 - **Exit:** over consecutive folders, the share of photos decided automatically goes up and your override rate goes down.
 
@@ -825,6 +829,7 @@ Built on branch `claude/phase-1-culling` and merged into `master`. ADRs 0007–0
 | 23 | Ratings | None: the app neither rates photos nor reads RawTherapee's ratings | ADR 0010 | §3.3, §6 |
 | 24 | Culling view | Every photo in one grid by scene, each burst one tile; a mark on every photo says what Done culling does and who decided; the piles become filters; `G` keeps a burst's frame and rejects its open frames, so each `G` adds a keep, and a whole burst can be rejected at once | ADR 0011 | §4.4, §6 |
 | 25 | Evaluation | No upfront golden set or calibration kit: start from reasonable defaults and improve gradually from real-shoot feedback, catalog metrics and `rie eval` on existing sidecars | ADR 0027 | §4, §9, §10 |
+| 26 | Learning in the background | You do nothing just for the learning; the app learns from normal culling and editing, asks on the Taste page when it has enough data to change something, and changes nothing without your OK | ADR 0028 | §4.11, §6, §10 |
 
 **Still open:** nothing blocking. Backups wait for the NAS: once it's there, the app can copy each finished folder to it and verify the copy.
 

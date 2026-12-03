@@ -27,6 +27,7 @@ from ..export import export_folder
 from ..scan.folder import folder_path
 from .claude_api import latest_folder_runs
 from .jobs import JobRunner
+from .learning_api import learn
 
 REVALIDATE = {"Cache-Control": "no-cache"}
 
@@ -170,6 +171,7 @@ def add_review_routes(
 
         def task(job_conn: sqlite3.Connection, progress: Callable[[str, int, int], None]) -> str:
             result = export_folder(job_conn, cfg, folder_id, progress=progress)
+            learn(job_conn)  # the folder's edits are final now; the learners look at them (ADR 0028)
             text = f"exported {result.exported}, {result.skipped} unchanged, {result.replaced} replaced"
             return text + (f"; {result.failed} failed, first: {result.errors[0]}" if result.failed else "")
 
