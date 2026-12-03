@@ -1,6 +1,6 @@
 # ADR 0025: Claude's burst calls in the personal culling model
 
-- **Status:** accepted; not yet tried on the owner's own calls (no culled folder has Claude's burst calls)
+- **Status:** accepted; not yet tried on the owner's own calls (no culled folder has Claude's burst calls); since ADR 0026, grouping a folder again keeps the calls on bursts whose frames are unchanged
 - **Date:** 2026-11-29 (Phase 4)
 - **Code:** `src/rie/cull/claude.py`, `src/rie/cull/model.py` (`FEATURES`, `weighs_claude`), `src/rie/cull/piles.py` (`with_claude`, `sort_folder`), `src/rie/api/claude_api.py` (the folder's Claude switch), `src/rie/api/app.py` (the culling view's Claude calls), `tests/test_cull.py`, `tests/test_assistant.py`
 
@@ -18,7 +18,7 @@ Two things shape the change:
 ## Findings
 
 - **No real data yet:** no folder culled so far has Claude's burst calls, so the tests use made-up folders.
-- **Regrouping drops Claude's calls:** grouping a folder deletes and recreates its scenes and bursts, and `burst_suggestions` is deleted with its burst (`ON DELETE CASCADE` on `groups.id`). Every `rie open` groups the folder two or three times, and one regroup in a scratch catalog removed the folder's only Claude call. Running `rie claude cull` again takes the calls from `claude_cache` without asking Claude, as long as the frames, their face boxes and the taste notes are unchanged.
+- **Regrouping drops Claude's calls:** grouping a folder deletes and recreates its scenes and bursts, and `burst_suggestions` is deleted with its burst (`ON DELETE CASCADE` on `groups.id`). Every `rie open` groups the folder two or three times, and one regroup in a scratch catalog removed the folder's only Claude call. Running `rie claude cull` again takes the calls from `claude_cache` without asking Claude, as long as the frames, their face boxes and the taste notes are unchanged. ADR 0026 keeps the calls on bursts whose frames are unchanged.
 - **Missing values on made-up folders** (`test_the_model_learns_claudes_call_and_is_as_good_without_it`, scikit-learn 1.9.1): in one culled folder without the pass, the owner keeps each burst's best-ranked frame; in one with it, Claude's pick. On a later folder without the pass, a model trained with Claude's features agrees with all of the owner's calls, and one trained without them with 96 %. To the second model, the calls that followed Claude look like noise in the ranking. On a later folder with the pass, the figures are 100 % and 71 %.
 
 ## Decision
@@ -33,7 +33,7 @@ Each frame of a burst Claude judged gets three features, 40 in all:
 | `claude_rank` | the frame's place in Claude's ranking, 1 for the pick |
 | `claude_reject` | 1 for a frame Claude would reject, 0 for the others |
 
-- **Missing:** all three are missing (NaN) for a single shot, for a frame of a burst Claude has not judged (the pass did not run, or the folder was grouped again since), and for every photo of a folder whose Claude switch (`folders.claude`) is off. `claude_rank` is also missing for a frame Claude's ranking doesn't hold. Missing is not the same as "not picked": histogram gradient boosting learns where missing values go at each split, from the single shots and the folders without the pass.
+- **Missing:** all three are missing (NaN) for a single shot, for a frame of a burst Claude has not judged (the pass did not run, or the burst changed when the folder was grouped again, ADR 0026), and for every photo of a folder whose Claude switch (`folders.claude`) is off. `claude_rank` is also missing for a frame Claude's ranking doesn't hold. Missing is not the same as "not picked": histogram gradient boosting learns where missing values go at each split, from the single shots and the folders without the pass.
 - **The same values at training:** the sort adds the three features to each photo's features before the model predicts and stores them with the photo's suggestion. Done culling records those stored features as the training data, as for every other feature.
 
 ### Claude's call counts once
@@ -57,7 +57,7 @@ A version trained on the 37 features is set aside, as with ADRs 0010, 0018 and 0
 - **Stored versions:** every version in `cull_models` is set aside until the next Done culling.
 - **Earlier outcomes:** folders culled before this change have no Claude features in their outcomes, even where the owner saw Claude's call in the sort, so they teach the model nothing about it.
 - **Automatic piles:** with a model that weighs Claude's call, the call takes part in the probability that decides the piles, as plan §4.4 has it. With the default trust dial (only technical failures and duplicates automatic), Claude's pick and the frames the app would keep in a burst Claude judged stay the owner's call, as before, and the burst's other frames reach Auto-reject only as technical failures or duplicates the model is sure of. Once the owner switches expression to automatic, a pick the model is sure of can go to Auto-keep. Under ADR 0022, Claude's pick always stayed the owner's call.
-- **A folder opened again** after Claude's pass loses Claude's calls until `rie claude cull` runs again, which needs no new answers from Claude. Done culling records Claude's features only if they were there when the folder was last sorted.
+- **A folder opened again** after Claude's pass keeps Claude's calls on the bursts whose frames are unchanged (ADR 0026). A burst that gained or lost a photo, or whose photo's file changed, loses its call until `rie claude cull` runs again, which needs no new answers from Claude while the frames, their face boxes and the taste notes are unchanged. Done culling records Claude's features only if they were there when the folder was last sorted.
 - **Claude Code:** a burst call made interactively (`suggest_frames` through `rie mcp`) doesn't sort the folder again; it counts from the folder's next sort, as before.
 - **Plan:** ADR 0009's "Claude's suggestion is not a feature yet (Phase 3)" no longer holds.
 - **To measure:** how often the owner keeps Claude's pick (plan §4.4 targets 60 % of bursts) can now be read from the outcomes (`claude_pick` against the final call), and so can how much Claude's call adds to the model's agreement on the owner's folders.
