@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import shutil
 import time
 
@@ -179,10 +180,17 @@ def test_opening_a_folder_runs_as_a_job(tmp_path):
     assert [p["name"] for p in photos] == ["IMG_0001.JPG"] and photos[0]["pile"] is not None
 
 
-def test_browse_lists_subfolders_newest_name_first(tmp_path, monkeypatch):
+def test_browse_lists_subfolders_most_recently_modified_first(tmp_path, monkeypatch):
     photos = tmp_path / "Photos"
-    for name in ("20260101 - (raw) - a", "20261116 - (raw) - b", ".hidden"):
-        (photos / name).mkdir(parents=True)
+    for name, mtime in (
+        ("20260101 - (raw) - a", 3_000_000_000),
+        ("20261116 - (raw) - b", 2_000_000_000),
+        ("20260601 - (raw) - c", 2_000_000_000),
+        (".hidden", 4_000_000_000),
+    ):
+        child = photos / name
+        child.mkdir(parents=True)
+        os.utime(child, ns=(mtime, mtime))
     (photos / "notes.txt").write_text("not a folder")
     cfg = config.parse(
         {"paths": {"data": str(tmp_path / "data"), "cache": str(tmp_path / "cache"), "photos": str(photos)}}
@@ -195,8 +203,9 @@ def test_browse_lists_subfolders_newest_name_first(tmp_path, monkeypatch):
     listing = client.get("/api/browse").json()
     assert listing["path"] == str(photos) and listing["parent"] == str(tmp_path)
     assert [(f["name"], f["folder_id"] is not None) for f in listing["folders"]] == [
-        ("20261116 - (raw) - b", True),
         ("20260101 - (raw) - a", False),
+        ("20261116 - (raw) - b", True),
+        ("20260601 - (raw) - c", False),
     ]
     assert client.get("/api/browse", params={"path": str(photos / "missing")}).status_code == 404
     # Opening checks the folder first instead of failing later in the background.
