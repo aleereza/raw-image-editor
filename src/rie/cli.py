@@ -440,6 +440,10 @@ def cmd_learn(cfg: config.Config) -> int:
             print(f"  {item['title']} → {item['action']}?")
     else:
         print("Nothing is ready to change yet; the app keeps learning from your culling and edits.")
+    if overview["in_use"]:
+        print("In use in your edits:")
+        for item in overview["in_use"]:
+            print(f"  {item['action']}")
     if overview["learning"]:
         print("Still learning:")
         for text in overview["learning"]:

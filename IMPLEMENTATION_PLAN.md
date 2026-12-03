@@ -474,7 +474,7 @@ Most of your feedback comes from simply culling and reviewing as usual: the app 
 - **Personal culling model:** a small gradient-boosted model predicts whether you'd reject a photo. It uses the local features: sharpness at the eyes, eyes open, smile, gaze, motion blur, clipping, rank within the burst, Claude's suggestion and scene type. A pairwise ranker learns which frame you pick in a burst. Both retrain after each folder, in seconds, on this machine.
 - **Taste notes for Claude:** after each folder, Claude drafts updates to `taste.md` from the cases where you disagreed with it, e.g. "keeps laughing shots even with half-closed eyes" or "rejects frames where the baby looks away". You approve or edit each change, and both of Claude's passes read the notes.
 - **Editing taste:** your looks (§4.12) set the starting point. On top of them, it builds up in three steps:
-  1. per-scene biases, such as "+0.2 EV on indoor portraits";
+  1. per-scene biases, such as "+0.2 EV on indoor portraits": built for exposure and warmth by kind of scene (flash, low light or daylight, with or without people), learned from your exported photos (ADR 0029);
   2. nearest neighbors over your accepted edits: "edit it like the similar photos I already finished";
   3. gradient-boosted models for parameter changes.
 - **In the background (ADR 0028):** you never do anything just for the learning. The learners look at the catalog after Done culling, after an export and when the server starts. When one has enough data to change something, it asks once on the Taste page, with the numbers behind it, and the Taste link gets a badge. You accept, say not now (it asks again once it has learned more) or never.
@@ -757,7 +757,7 @@ Built on branch `claude/phase-1-culling` and merged into `master`. ADRs 0007–0
 ### Phase 4 — Keep learning (~2 weeks, then ongoing)
 You keep culling and editing at your own pace and do nothing just for the learning (ADR 0028). The learners run in the background, and each asks on the Taste page once it has enough data to change something.
 - In the background: learners run after Done culling, after an export and when the server starts; a ready change waits on the Taste page, with a badge on the Taste link, until you accept it, say not now or say never. Built, with the trust dial as the first learner.
-- Editing taste: adjustments per kind of scene from your changes to edits (style memory v1), suggesting a look per scene, updating looks from your repeated nudges, then style memory v2 from your accepted edits.
+- Editing taste: adjustments per kind of scene from your changes to edits (style memory v1; built for exposure and warmth, ADR 0029), suggesting a look per scene, updating looks from your repeated nudges, then style memory v2 from your accepted edits.
 - Culling: retrain after every folder and roll back any model version that agrees with you less (built in Phase 1), widen the trust dial as each kind of decision earns it (built: the trust dial asks when a kind is ready), Claude's burst calls as features of the model (ADRs 0025 and 0026), and the pairwise burst ranker.
 - Performance pass (GPU batching, pool sizes), resumable jobs, packaging (systemd user service).
 - **Exit:** over consecutive folders, the share of photos decided automatically goes up and your override rate goes down.

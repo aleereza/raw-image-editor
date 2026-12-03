@@ -100,6 +100,7 @@
           accept: `Done: ${item.action.charAt(0).toLowerCase()}${item.action.slice(1)}.`,
           later: "Not now: the app asks again once it has learned more.",
           never: "The app won't ask about this again.",
+          off: "Turned off: future edits leave it out, and the app asks again once it has learned more.",
           again: res.item.state === "ready" ? "It's waiting for your answer again." : "That no longer holds, so there is nothing to ask.",
         }[decision];
         await load();
@@ -226,6 +227,19 @@
           </ul>
         {:else}
           <p>Nothing to decide right now.</p>
+        {/if}
+        {#if data.learning.in_use.length}
+          <h3>In use in your edits</h3>
+          <ul class="learned">
+            {#each data.learning.in_use as item (item.id)}
+              <li>
+                <div class="row">
+                  <span class="grow">{item.action}</span>
+                  <button disabled={busy} onclick={() => answer(item, "off")} title="Future edits leave this out">Turn off</button>
+                </div>
+              </li>
+            {/each}
+          </ul>
         {/if}
         {#if data.learning.learning.length}
           <details class="history">

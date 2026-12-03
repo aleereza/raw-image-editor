@@ -13,11 +13,13 @@ Phase 4 (plan §10, §4.11) is built in parts, each merged into `master` when it
   - a badge on the Taste link of the folders, culling and review pages, counting the ready items and Claude's pending taste proposals, with a tooltip that says which;
   - a line in Done culling's dialog when something has become ready;
   - Ready for you at the top of the Taste page, with each item's Accept, Not now and Never buttons, Still learning (how far each learner is from asking) and Your answers (with Ask me now).
-- **`rie learn`** runs the learners and lists what is ready and what they are still learning. `rie export` says when an export has made something ready.
-- **API:** `GET /api/learning` and `POST /api/learning/{id}` (`accept`, `later`, `never`, `again`); `/api/status` has `learning_ready`, `/api/taste` has `learning`, and Done culling's answer has `learning.ready`.
-- **Learners so far:** the trust dial (ADR 0009's rule: a kind on "suggest" whose suggestions matched the owner's final call on at least 95 % of at least 20 photos of the last three culled folders); its item replaces the proposal notice the trust-dial card had. The personal culling model keeps retraining after each Done culling as before, and Claude's burst calls are three of its features (ADRs 0025 and 0026); a new model version is not a knob, so it files no item.
-- **On the owner's catalog** (read-only, 2026-12-02): nothing is ready. Over the two culled folders, the owner's final call matched the app's suggestion on 15 of 29 photos (52 %) for expression and moment, 1 of 1 for closed eyes and 2 of 2 for composition.
-- **Limits:** Claude's passes stay manual (ADR 0022) and are not part of the background learning. What Claude's burst calls add to the model's agreement, and how often the owner keeps Claude's pick (plan §4.4: 60 % of bursts), can be read from the outcomes once a folder is culled after `rie claude cull`.
+- **`rie learn`** runs the learners and lists what is ready, the edit adjustments in use and what the learners are still learning. `rie export` says when an export has made something ready.
+- **API:** `GET /api/learning` (ready items, edit adjustments in use, progress, recent answers) and `POST /api/learning/{id}` (`accept`, `later`, `never`, `again`, and `off` for an edit adjustment in use); `/api/status` has `learning_ready`, `/api/taste` has `learning`, and Done culling's answer has `learning.ready`.
+- **Learners so far:**
+  - **The trust dial** (ADR 0009's rule: a kind on "suggest" whose suggestions matched the owner's final call on at least 95 % of at least 20 photos of the last three culled folders); its item replaces the proposal notice the trust-dial card had. The personal culling model keeps retraining after each Done culling as before, and Claude's burst calls are three of its features (ADRs 0025 and 0026); a new model version is not a knob, so it files no item.
+  - **Edit adjustments per kind of scene** (ADR 0029, plan §4.11's first step of editing taste): six kinds (flash, low light under EV 10 at ISO 100, or daylight; with or without a face the agents trust). For each exported photo, how far the owner moved the exposure (EV) and the warmth (mired) by hand from the last edit run's recipe, an adjustment already applied included. Once two thirds of at least 12 exported photos of a kind, from two folders or more, went the same way by at least half a nudge, it offers the median, such as "Brighten low-light photos of people by 0.3 EV in future edits". Accepted, `rie edit` and Edit again add it after the agents and before noise reduction and QA, never over a locked value or onto a white balance left as shot, with the provenance "learned from your edits" in the review panel. The Taste page lists the adjustments in use, each with Turn off; a new value replaces the one in use when accepted.
+- **On the owner's catalog** (read-only, 2026-12-02): nothing is ready. Over the two culled folders, the owner's final call matched the app's suggestion on 15 of 29 photos (52 %) for expression and moment, 1 of 1 for closed eyes and 2 of 2 for composition. Of the 63 exported photos, 62 are flash photos of people, and the owner moved neither their exposure nor their warmth by hand; the review changes so far are straightening.
+- **Limits:** Claude's passes stay manual (ADR 0022) and are not part of the background learning. An edit adjustment the owner keeps undoing is not offered for turning off; the owner turns it off on the Taste page. Accepting an adjustment changes no photo already edited until it is edited again. What Claude's burst calls add to the model's agreement, and how often the owner keeps Claude's pick (plan §4.4: 60 % of bursts), can be read from the outcomes once a folder is culled after `rie claude cull`.
 
 ## Phase 3: Claude passes, MCP server and taste notes (built, merged into master)
 
@@ -183,13 +185,13 @@ Measured on the reference machine (Ryzen 7 3700X, 32 GB) with the 29 sample NEFs
   - a noise floor per ISO bucket, and depth of field from the focus distance;
   - per-scene smile weights;
   - Playwright smoke tests in the test suite (the UI was checked with a scratch script in headless Chromium).
-- **Phase 4, the rest:** edit adjustments per kind of scene from the owner's changes to edits (style memory v1), suggesting a look per scene, updating looks from repeated nudges, style memory v2, the pairwise burst ranker, a performance pass, resumable jobs and a systemd user service.
+- **Phase 4, the rest:** suggesting a look per scene, updating looks from repeated nudges, style memory v2 (nearest neighbours over finished edits) and learned tint, contrast and saturation, the pairwise burst ranker, a performance pass, resumable jobs and a systemd user service.
 - **Phase 3 checks that need a live run on the owner's account:** burst-pick agreement on a real shoot, actual Claude plan usage share per folder, edit-pass override reduction on real shoots, and interactive `rie mcp` scene edit verification in Claude Code.
 
 ## Next steps
 
 1. **Use on real shoots at the owner's own pace (ADRs 0027 and 0028):** cull, edit, review and export real shoot folders. The personal culling model trains, taste notes accumulate, Claude usage and override rates are measured, recurring misses feed targeted rule or agent updates, and the Taste link's badge says when a learner is ready to change something.
-2. **Phase 4, next parts:** edit adjustments per kind of scene, looks per scene and looks updated from repeated nudges, each filing ready items like the trust dial; then the pairwise burst ranker, the performance pass, resumable jobs and a systemd user service.
+2. **Phase 4, next parts:** looks per scene and looks updated from repeated nudges, each filing ready items like the trust dial and the edit adjustments; then the pairwise burst ranker, the performance pass, resumable jobs and a systemd user service.
 
 ## Known limits
 

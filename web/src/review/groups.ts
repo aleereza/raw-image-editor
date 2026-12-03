@@ -176,6 +176,7 @@ export function sourceLabel(prov: Provenance | undefined): string {
   if (kind === "look") return `look ${rest}`;
   if (kind === "qa") return "QA's adjustment";
   if (kind === "claude") return "Claude";
+  if (kind === "learned") return "learned from your edits";
   return source || "unknown";
 }
 

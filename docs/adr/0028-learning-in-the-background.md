@@ -1,6 +1,6 @@
 # ADR 0028: Learning in the background, asking only when a change is ready
 
-- **Status:** accepted
+- **Status:** accepted; ADR 0029 adds the second learner, edit adjustments per kind of scene
 - **Date:** 2026-12-02 (Phase 4)
 - **Code:** `src/rie/learning.py`, `src/rie/catalog/migrations/0004_phase4.sql`, `src/rie/api/learning_api.py`, `src/rie/api/app.py` (start, status, Done culling, trust dial), `src/rie/api/review_api.py` (export), `src/rie/api/claude_api.py` (`/api/taste`), `src/rie/cull/actions.py` (`trust_agreement`), `src/rie/cull/piles.py` (`sort_open_folders`), `src/rie/cli.py` (`rie learn`, `rie export`), `web/src/taste/`, `web/src/lib/api.ts`, `web/src/App.svelte`, `web/src/components/DoneDialog.svelte`, `web/src/review/Review.svelte`, `tests/test_learning.py`
 

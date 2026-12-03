@@ -89,11 +89,12 @@ export interface LearnedItem {
 
 export interface Learning {
   ready: LearnedItem[];
+  in_use: LearnedItem[]; // edit adjustments the owner accepted, applied in future edits (ADR 0029)
   learning: string[]; // how far each learner is on what it cannot suggest yet
   decided: LearnedItem[];
 }
 
-export type LearnedDecision = "accept" | "later" | "never" | "again";
+export type LearnedDecision = "accept" | "later" | "never" | "again" | "off";
 
 export interface TasteData {
   notes: string;

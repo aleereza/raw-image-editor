@@ -31,7 +31,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from . import locations
+from . import learning, locations
 from .agents import baseline, c5, color, exposure, geometry, gravity, harmonize, qa, wb
 from .agents import colorspace as cs
 from .agents.context import ImageContext, load_contexts
@@ -193,8 +193,41 @@ def _provenance(proposal: Proposal, routed: Routed) -> dict[str, Any]:
     }
 
 
-def compose(photo: PhotoEdit, look: Look) -> None:
-    """Route the proposals and build the recipe: look, applied proposals, baseline, then the owner's locks."""
+def adjust(photo: PhotoEdit, params: Params, provenance: dict[str, dict[str, Any]], in_use: dict[str, Any]) -> None:
+    """The owner's accepted adjustments for the photo's kind of scene, on top of the agents (ADR 0029).
+
+    Exposure moves by EV and warmth by mired; a value the owner locked, or a white balance left as shot, stays.
+    """
+    kind = learning.kind_of(photo.ctx)
+    if kind is None or not in_use:
+        return
+    for param in learning.EDIT_PARAMS:
+        found = in_use.get(f"{kind[0]}:{param.key}")
+        group, _, name = param.key.partition(".")
+        # A locked white balance replaces the agent's whole group (decision 5), so any of its values counts.
+        locked = photo.ctx.is_locked(group) if group == "white_balance" else photo.ctx.is_locked(group, name)
+        if not found or locked:
+            continue
+        value = float(found["value"])
+        if param is learning.EXPOSURE:
+            values = params.setdefault(group, {})
+            values["ev"] = round(float(values.get("ev", 0.0)) + value, 2)
+        elif params.get(group, {}).get("temperature_k"):
+            values = params[group]
+            values["temperature_k"] = round(1e6 / (1e6 / float(values["temperature_k"]) - value))
+        else:
+            continue  # a white balance left as shot has no temperature to warm
+        provenance[param.key] = {
+            "source": learning.EDIT_SOURCE,
+            "bias": value,
+            "item": found["item"],
+            "why": f"learned from your edits: {found['action'][0].lower()}{found['action'][1:]}",
+        }
+
+
+def compose(photo: PhotoEdit, look: Look, in_use: dict[str, Any] | None = None) -> None:
+    """Route the proposals and build the recipe: look, applied proposals, the owner's accepted adjustments for its
+    kind of scene, baseline, then the owner's locks."""
     ctx = photo.ctx
     params: Params = {}
     provenance: dict[str, dict[str, Any]] = {}
@@ -231,6 +264,7 @@ def compose(photo: PhotoEdit, look: Look) -> None:
         for flag in proposal.flags:
             if f"{name}: {flag}" not in photo.reasons:
                 photo.reasons.append(f"{name.replace('_', ' ')}: {flag}")
+    adjust(photo, params, provenance, in_use or {})
     ev = float(params.get("exposure", {}).get("ev", 0.0))
     base = baseline.propose(ctx, ev)
     photo.proposals["baseline"] = base
@@ -364,9 +398,10 @@ def edit_folder(
         if not p.errors
     ]
     run.scenes_harmonized = harmonize.harmonize(frames)
+    in_use = learning.adjustments(conn)  # what the owner accepted from the edit learner (ADR 0029)
     for photo in run.photos:
         if not photo.errors:
-            compose(photo, settings.look)
+            compose(photo, settings.look, in_use)
     report("render", 0)
     with ThreadPoolExecutor(max_workers=max(1, settings.workers)) as pool:
         for done, _ in enumerate(pool.map(lambda p: _render_and_check(p, cfg, settings), run.photos), start=1):
