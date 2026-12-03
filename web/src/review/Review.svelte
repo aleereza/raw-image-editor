@@ -4,6 +4,7 @@
   // values, the agent's reason and confidence, Claude's changes, and the owner's nudges, resets, locks and apply to
   // scene; then the look lab, open in RawTherapee and export.
   import { onMount, untrack } from "svelte";
+  import { api as appApi, tasteTitle, waiting, type Status } from "../lib/api";
   import { subscribeJobs } from "../lib/events";
   import { reviewApi, reviewUrls, type Edit, type FolderEdits, type Job } from "./api";
   import EditPanel from "./EditPanel.svelte";
@@ -17,6 +18,9 @@
   const PANEL_KEY = "raw-image-editor.review-panel";
 
   let folderId = $state<number | null>(null);
+  // For the Taste link's badge: what the app learned and Claude's proposals, waiting for the owner (ADR 0028).
+  let status = $state<Status | null>(null);
+  const loadStatus = () => appApi.status().then((s) => (status = s)).catch(() => undefined);
   let data = $state<FolderEdits | null>(null);
   let filter = $state<"review" | "claude" | "all">("review");
   let currentId = $state<number | null>(null);
@@ -494,6 +498,7 @@
   onMount(() => {
     readHash();
     load();
+    loadStatus();
     window.addEventListener("hashchange", () => {
       readHash();
       currentId = null;
@@ -508,6 +513,7 @@
           const last = jobs.filter((j) => j.folder_id === folderId).at(-1);
           if (last) message = last.message;
           load();
+          loadStatus(); // an export lets the app learn from the folder's final edits
         }
         wasActive = active;
       },
@@ -561,7 +567,9 @@
       <button class="primary" onclick={startExport} disabled={busy || !!activeJob || !data.edits.length} title="Write full-size JPEGs into jpg/">
         Export {data.exports.count ? `(${data.exports.count} done)` : ""}
       </button>
-      <a class="nav-link" href="/taste.html" title="Edit taste notes, Claude proposals and agreement">Taste</a>
+      <a class="nav-link" href="/taste.html" title={tasteTitle(status)}>
+        Taste{#if waiting(status)} <span class="badge warn">{waiting(status)}</span>{/if}
+      </a>
       {#if !panel}<button onclick={() => setPanel(true)} title="Show the edit panel">Panel</button>{/if}
       <button onclick={() => (help = !help)} title="Guide and keys (?)">?</button>
     {/if}

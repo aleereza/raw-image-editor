@@ -195,7 +195,7 @@ def _seed_edit(conn, cfg: config.Config, folder_id: int, image_id: int) -> int:
 
 def test_migration_0003_creates_phase3_tables(tmp_path):
     conn = catalog.connect(tmp_path / "catalog.db")
-    assert catalog.schema_version(conn) == 3
+    assert catalog.schema_version(conn) >= 3
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"claude_runs", "claude_cache", "burst_suggestions", "taste_proposals"} <= tables
 

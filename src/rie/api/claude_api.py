@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel
 
-from .. import catalog
+from .. import catalog, learning
 from ..assistant import AssistantError, cull_pass, edit_pass, taste, taste_pass
 from ..config import Config
 from ..cull import actions, piles
@@ -234,6 +234,7 @@ def add_claude_routes(
             "folders": folder_stats,
             "runs": runs,
             "claude": {"enabled": cfg.claude.enabled, "model": cfg.claude.model},
+            "learning": learning.overview(conn),
         }
 
     @app.put("/api/taste/notes")

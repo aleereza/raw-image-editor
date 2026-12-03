@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .. import catalog, locations, safety
+from .. import catalog, learning, locations, safety
 from ..analysis.faces import models_available
 from ..assistant import bursts as claude_bursts
 from ..config import REPO_ROOT, Config
@@ -33,6 +33,7 @@ from ..cull import model as model_mod
 from ..scan import previews
 from .claude_api import add_claude_routes, latest_folder_runs
 from .jobs import JobRunner
+from .learning_api import add_learning_routes, learn
 from .review_api import add_review_routes
 
 WEB_DIST = REPO_ROOT / "web" / "dist"
@@ -127,7 +128,11 @@ class FullCache:
 def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
     app = FastAPI(title="Raw Image Editor", docs_url="/api/docs", openapi_url="/api/openapi.json")
     app.add_middleware(NoStoreAPI)
-    catalog.connect(cfg.catalog_path).close()  # create or migrate before the first request
+    start = catalog.connect(cfg.catalog_path)  # create or migrate before the first request
+    try:
+        learn(start)  # whatever changed while the server was down (plan §10 Phase 4, ADR 0028)
+    finally:
+        start.close()
     runner = JobRunner(cfg) if start_jobs else None
     full_cache = FullCache()
     space_cache: dict[str, Any] = {"at": 0.0, "value": None}
@@ -184,6 +189,7 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
             "photos_root": str(cfg.paths.photos) if cfg.paths.photos else None,
             "claude": {"enabled": cfg.claude.enabled, "model": cfg.claude.model},
             "pending_taste_proposals": pending_taste,
+            "learning_ready": learning.ready_count(conn),
         }
 
     @app.get("/api/folders")
@@ -598,6 +604,7 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
             raise fail(exc) from exc
         space_cache["at"] = 0.0
         training = result.training
+        waiting = learn(conn)  # the culling model has retrained; the learners look at the new outcomes
         return {
             "trashed": result.trashed,
             "files": result.files,
@@ -605,6 +612,7 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
             "kept": result.kept,
             "errors": result.errors,
             "model": None if training is None else {"promoted": training.promoted, "note": training.note},
+            "learning": {"ready": waiting},
         }
 
     @app.post("/api/folders/{folder_id}/restore")
@@ -641,8 +649,8 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
             piles.set_trust(conn, request.kind, request.mode)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        for (folder_id,) in conn.execute("SELECT id FROM folders WHERE culled_at IS NULL").fetchall():
-            piles.sort_folder(conn, folder_id)
+        piles.sort_open_folders(conn)
+        learn(conn)  # a kind switched by hand is no longer waiting to be switched
         return {"modes": piles.trust_modes(conn)}
 
     @app.post("/api/models/{model_id}/activate")
@@ -653,8 +661,7 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
             raise HTTPException(409, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
-        for (folder_id,) in conn.execute("SELECT id FROM folders WHERE culled_at IS NULL").fetchall():
-            piles.sort_folder(conn, folder_id)
+        piles.sort_open_folders(conn)
         return {"ok": True}
 
     # -- events and the web app -------------------------------------------------------------------------------------
@@ -682,6 +689,7 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
 
     add_review_routes(app, cfg, db, runner)  # Phase 2: review, export and the look lab (/review.html)
     add_claude_routes(app, cfg, db, runner)  # Phase 3: Claude passes, taste notes and /taste.html
+    add_learning_routes(app, db)  # Phase 4: what the app learned and is ready to change (ADR 0028)
 
     if (WEB_DIST / "index.html").is_file():
         app.mount("/", WebFiles(directory=WEB_DIST, html=True), name="web")

@@ -220,3 +220,11 @@ def sort_folder(conn: sqlite3.Connection, folder_id: int) -> SortStats:
             )
     stats.seconds = time.perf_counter() - start
     return stats
+
+
+def sort_open_folders(conn: sqlite3.Connection) -> int:
+    """Sort every folder not culled yet again, after the trust dial or the active model changed; returns how many."""
+    ids = [r[0] for r in conn.execute("SELECT id FROM folders WHERE culled_at IS NULL").fetchall()]
+    for folder_id in ids:
+        sort_folder(conn, folder_id)
+    return len(ids)
