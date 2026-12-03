@@ -22,7 +22,7 @@ Phase 3 (plan §5, §4.11, §4.12, §6.6, §10; ADR 0022) was built on branch `p
   - **Folders, Cull & Compare:** top-bar `Taste` link with pending proposal badge; per-folder Claude toggle checkbox; `Claude bursts` / `Resume Claude bursts` button; `★ Claude` badge and reason banner in burst compare; `A` accepts Claude's pick (falling back to local rank 1).
   - **Review & Look Lab:** `Claude polish` / `Resume Claude polish` button, a `Claude N` filter button and blue `Claude` strip badges for adjusted photos, Claude's change shown in each tab of the edit panel it touched (what it asked for, what it gave and why) with a `C` mark on the tab, one-key recipe undo (`Ctrl+Z` / Undo) and going back to any version from the panel's History (ADR 0024), a background-job progress bar, and a "Describe a look for Claude" bar in Look Lab.
 - **First real-shoot measurement (`edit@1`, 54 kept photos on `claude-opus-5-5`):** 3 m 52 s across 9 chunks of 6 photos (4.3 s/photo); 5-hour plan window 38 % → 46 % (+8 %), 7-day window 5 % → 6 % (+1 %), ~$1.38 API-equivalent (~2.6¢/photo); 51 photos left untouched and 3 adjusted (flash highlight rescue and conservative white balance completion).
-- **Limits:** burst-pick agreement (`rie claude cull`) and A/B edit override reduction on the golden set remain to be measured; interactive `propose_edit` via MCP does not automatically re-render unless Claude calls `render` (by design, so batching scene edits renders once).
+- **Limits:** burst-pick agreement (`rie claude cull`) and edit override reduction from Claude's editing pass on real shoots remain to be measured; interactive `propose_edit` via MCP does not automatically re-render unless Claude calls `render` (by design, so batching scene edits renders once).
 
 ## Phase 2: edit agents (built, merged into master)
 
@@ -35,9 +35,9 @@ Phase 2 (plan §10) was built on two branches (2026-11-21), `claude/phase-2-agen
 - **Agents per photo:** geometry (`geometry@5`: lines on the as-shot render, GeoCalib confirming agreeing lines down to 0.4 diagonals of horizontal support up to 3° of uncertainty and acting alone up to 1°; vertical lines alone are measured, not acted on; ADRs 0016, 0017, 0020 and 0021), white balance (`wb@3`: C5 on the linear raw beside up to seven photos spread through the folder, trusted by the spread of its estimate, with the classic candidates, mixed light and confirmed faces' skin as checks; ADR 0017), exposure (the as-shot render through the look's curve, faces first), colour (vibrance from chroma), baseline (noise reduction by effective ISO); per folder: harmonization per scene, routing by confidence, the neutral look, the owner's locks, QA on the edited render with one adjustment. Renders are cached by everything that decides their pixels.
 - **Looks:** neutral@1 by default; the look lab renders variations on contrast, warmth, saturation and lift, saves versioned looks, and uses a look for a photo or its scene.
 - **Sidecars:** created, rewritten while unchanged, or (the owner's own) backed up once and only added to; importing a sidecar the app wrote takes only the owner's changes.
-- **On the 29 samples:** 3.7 s per photo with four at a time; 38 % need no review; white balance changed on 21 and exposure on 26; no rendered face clipped; geometry abstained on every sample. The exit check (≥ 70 % of kept golden-set photos without an override) is ready to run: the review page shows the share as "untouched".
+- **On the 29 samples:** 3.7 s per photo with four at a time; 38 % need no review; white balance changed on 21 and exposure on 26; no rendered face clipped; geometry abstained on every sample. The exit check (≥ 70 % of kept photos on real shoots without an override, ADR 0027) is ready to track: the review page shows the share as "untouched".
 - **Against the owner's own edits** (`rie eval` on 33 shoot folders, ADRs 0013, 0016 and 0017): as `rie edit` applies it, `wb@3`'s median error is 2.00° against 539 custom white balances (camera 2.50°, target 2.5°; `wb@1` 2.16°), and 1.75° neutral (`wb@1` 2.04°); 10 % are more than 5° off neutral (`wb@1` 14 %). It is closer to the owner's pick than the camera on 58 % (neutral; `wb@1` 42 %), but more than 1° further on 19 % (`wb@1` 13 %). Straightening (`geometry@3`) turns 86 of the 309 photos the owner turned (99 % the owner's way, median error 0.24°; `geometry@2`: 22 photos, 0.48°), 64 of them by GeoCalib, and 46 of 297 the owner left level (median 0.93°); the owner judged GeoCalib's turns of such photos right on the examples checked. Two thresholds of `wb@3` were set on ADR 0016's tuning half; on its test half `wb@3` cuts the picks more than 5° off from 16 % to 10 % but leaves 23 % more than 1° worse than the camera (`wb@1` 11 %).
-- **Limits:** every threshold is provisional until the golden set; GeoCalib runs one photo at a time, about 0.4 s each on the GPU (2 s on the CPU, when the GPU has less than 1 GiB free), so `rie edit` is a little slower on big folders; `uv run python scripts/fetch_models.py` must fetch the C5 and GeoCalib weights (118 MB) before `rie edit` uses them; edited previews take about four times the plan's hoped-for 1 s per photo; no output sharpening or hot-pixel filter; sidecars are written at export and on open in RawTherapee, not as soon as a photo is edited.
+- **Limits:** GeoCalib runs one photo at a time, about 0.4 s each on the GPU (2 s on the CPU, when the GPU has less than 1 GiB free), so `rie edit` is a little slower on big folders; `uv run python scripts/fetch_models.py` must fetch the C5 and GeoCalib weights (118 MB) before `rie edit` uses them; edited previews take about four times the plan's hoped-for 1 s per photo; no output sharpening or hot-pixel filter; sidecars are written at export and on open in RawTherapee, not as soon as a photo is edited.
 
 ## Built (Phase 1)
 
@@ -90,7 +90,7 @@ Run in `analysis.workers` processes (3 by default), each photo read once:
 
 FastAPI serves the API and a Svelte 5 app (built once with `npm run build` in `web/`). The top bar names the app, Raw Image Editor, which leads back to the folders, and then the page: Folders or Culling. ADR 0011 describes the culling view.
 
-- **Folders:** the subfolders of the photos folder (newest name first), each opened with one click, with a path field for anything else; opening runs as a background job with progress. Also the folders opened before, the photo drive's state, the trash's size and free space, warnings about anything that empties the trash, and a button that restores a folder's rejects.
+- **Folders:** the subfolders of the photos folder (most recently modified first), each opened with one click, with a path field for anything else; opening runs as a background job with progress. Also the folders opened before, the photo drive's state, the trash's size and free space, warnings about anything that empties the trash, and a button that restores a folder's rejects.
 - **The server:** `rie serve --open` opens the browser once the server answers. `Ctrl+C` stops it within a second even while a page is open, and the page then shows a banner until the server is back. The analysis workers' native log lines (OpenCV, MediaPipe) go to `<cache>/logs/analysis.log`, not the terminal. The browser checks the page with the server on every load (`Cache-Control: no-cache`, answered with a 304 while it is unchanged) and keeps the built files under `assets/`, which are named after their content, so a new build shows at the next reload. The API's JSON answers carry `Cache-Control: no-store`, so a tab that comes back through history (restored after the browser restarts, a closed tab reopened, Back) asks the server for the folder instead of showing the copy the browser kept from its last load; the images keep their own caching.
 - **Cull:**
   - every photo in one grid, grouped by scene, with scene headers that count what's still to decide; a folder opens on the first photo or burst still to decide;
@@ -105,7 +105,7 @@ FastAPI serves the API and a Svelte 5 app (built once with `npm run build` in `w
   - badges for focus verdict, closed eyes, clipping and the burst's best; the bottom bar gives the mark in words, the app's suggestion and reason, and for a burst every frame's mark ("#2 kept by you; #1 rejected by the app");
   - an optional question in a bar at the bottom when the owner overrules the app ("Why reject DSC_0001.NEF?", answered with `1`–`6` or Skip: blur, eyes, expression, duplicate, composition or exposure): the photo stays on screen until it is answered or skipped, and then the view moves on; any other key, or selecting another photo, drops the question;
   - Done culling with a preview of what moves to the trash.
-- **Burst compare (`C`):** the burst's frames side by side, each with its mark, and one face strip per person seen in at least two frames (100% crops from the full-size JPEG, with eyes, smile and sharpness badges); faces seen in one frame only, or small in the background, fold under Other faces (ADR 0014). `G` keeps a frame and rejects the burst's open frames, leaving the frames already kept, so another `G` adds a keep; frames the app rejects on its own keep its mark. `G`, `F` and `U` stay on the frame, so the result shows: `→` walks on through the frames and `↓` skips to the next photo or burst. `Esc` goes back to the grid, and `C` shows the selected frame in the loupe, as `M` and `Z` do; there `←` `→` go on frame by frame until the walk enters another burst, and `G` picks the frame and moves to the next one.
+- **Burst compare (`C`):** the burst's frames side by side, each with its mark, and one face strip per person seen in at least two frames (100% crops from the full-size JPEG, with eyes, smile and sharpness badges); faces seen in one frame only, or small in the background, fold under Other faces (ADR 0014). `G` keeps a frame and rejects the burst's open frames, leaving the frames already kept, so another `G` adds a keep; frames the app rejects on its own keep its mark. `G`, `F` and `U` stay on the frame, so the result shows: `→` walks on through the frames and `↓` skips to the next photo or burst. `Esc` goes back to the grid, and double-clicking a frame or pressing `C` shows it in the loupe, as `M` and `Z` do; there `←` `→` go on frame by frame until the walk enters another burst, and `G` picks the frame and moves to the next one.
 - **Keyboard and guide:** the map of plan §6 and ADR 0011, where `G` keeps or picks and `F` rejects (`P`, `Shift+P` and `X` until 2026-11-22); `A` accepts the app's pick for a burst; `D` shows flip and zoom timings. The mouse's back button, the browser's Back and `Alt+←` work like `Esc`, one step at a time (the guide, 100%, the loupe or compare, a filter), and from the grid showing every photo they go back to the folders; for this the culling page keeps one history entry of its own above the folders page's. The address names the open folder (`#folder=N`), so a reload comes back to it. `?` opens a guide to the marks, what the app decides on its own, the filters, every sign on a photo, bursts, the walk through the loupe and burst compare, burst compare, the bottom bar, the focus map and Done culling, next to a table of the keys in the grid, the loupe and burst compare.
 
 ### Safe file operations (ADR 0007)
@@ -130,7 +130,7 @@ Measured on the reference machine (Ryzen 7 3700X, 32 GB) with the 29 sample NEFs
 | Analysis ≤ 0.5 s per photo | 0.58 s per photo with 3 workers (16.8 s for 29, including model loading) | 0.8–1.3 s per photo per process; a USB drive adds about 0.25 s per 30 MB read, overlapped |
 | ≥ 30 % decided automatically | 62 % of the samples landed in automatic piles | says nothing about agreement; the samples are not a shoot |
 | Owner changes < 5 % of those | not measured | needs a real shoot |
-| Focus recall ≥ 95 % at ≥ 80 % precision | not measured | needs the golden set |
+| Focus verdicts match the owner on real shoots | tracked via Auto-reject rescues | upfront golden set dropped (ADR 0027) |
 | Originals untouched | tests: audit hook and file snapshots on copies | the owner's real run confirms it |
 
 ## Built (Phase 0)
@@ -160,8 +160,7 @@ Measured on the reference machine (Ryzen 7 3700X, 32 GB) with the 29 sample NEFs
 
 - **Phase 1 checks that need the owner:**
   - culling a real 300-frame shoot end to end, against Geeqie;
-  - the share decided automatically and the owner's change rate on that shoot;
-  - focus recall on the golden set, which the owner has not shot or labelled yet (with the calibration-kit shots).
+  - the share decided automatically and the owner's change rate on that shoot.
 - **Parts of Phase 1 left for later:**
   - embeddings (DINOv2 or SigLIP) for scenes and near-duplicates across a whole shoot;
   - the pairwise burst ranker (picks are recorded for it);
@@ -169,27 +168,16 @@ Measured on the reference machine (Ryzen 7 3700X, 32 GB) with the 29 sample NEFs
   - per-scene smile weights;
   - Playwright smoke tests in the test suite (the UI was checked with a scratch script in headless Chromium).
 - **Phase 4:** widening the trust dial, suggesting looks per scene, evolving looks from repeated nudges, editing style memory from `overrides`, and systemd packaging.
-- **Phase 3 checks that need a live run on the owner's account:** burst-pick agreement on a real shoot, actual Claude plan usage share per folder, edit-pass A/B override reduction on the golden set, and interactive `rie mcp` scene edit verification in Claude Code.
+- **Phase 3 checks that need a live run on the owner's account:** burst-pick agreement on a real shoot, actual Claude plan usage share per folder, edit-pass override reduction on real shoots, and interactive `rie mcp` scene edit verification in Claude Code.
 
 ## Next steps
 
-1. **Owner:** review the branch, then cull one real shoot:
-
-   ```bash
-   uv sync
-   uv run python scripts/fetch_models.py
-   (cd web && npm install && npm run build)
-   uv run rie open "/path/to/shoot folder"
-   uv run rie serve --open
-   ```
-
-   If you rated photos in the app before ADR 0010, check in the RawTherapee GUI that a photo that got a rating-only sidecar then still looks as before (RawTherapee should apply its default profile and then the sidecar's keys).
-2. **Golden set:** shoot and label it in the app (focus verdicts and burst picks), then fit the provisional thresholds of ADRs 0008 and 0009 and measure focus recall.
-3. **Phase 2:** the edit agents, starting from the recipes and locked edits imported in Phase 1.
+1. **Use on real shoots and iterate from feedback (ADR 0027):** cull, edit, review and export real shoot folders so the personal culling model trains, taste notes accumulate, Claude usage and override rates are measured, and any recurring misses feed targeted rule or agent updates.
+2. **Phase 4:** widen the trust dial from real-shoot agreement, suggest looks per scene, evolve looks from repeated nudges, build editing style memory from `overrides`, and add systemd packaging.
 
 ## Known limits
 
-- **Thresholds are provisional:** every focus, grouping, ranking and sorting threshold was set on the 29 Phase 0 samples, not on the golden set (ADR 0008, ADR 0009); the exposure thresholds were set on one shoot and the samples (ADR 0018), the AF point's distance from the faces (4 face sizes) on one scene of one shoot (ADR 0019), and over-exposure still has only the rule for a mostly blown frame.
+- **Baseline thresholds:** the focus, grouping, ranking, sorting and edit thresholds started from the 29 Phase 0 samples, real shoots (ADRs 0018–0021) and `rie eval` on existing sidecars (ADRs 0016–0017), and are refined gradually from real-shoot feedback rather than an upfront golden set (ADR 0027); over-exposure still has only the rule for a mostly blown frame.
 - **AF points:** the 51-point layout is estimated from Nikon's statement that the points cover the 1.3× crop frame. Its spacing is not measured. A missed focus counts as unclear only when the camera recorded an AF point: without one (manual focus, such as the Tokina macro), soft eyes with a sharp detail elsewhere are still an automatic reject (ADR 0019).
 - **Faces:**
   - The landmarker does not confirm some faces (babies in profile or lying sideways, adults in profile or under a cap, a 100 mm flash close-up); those have no blink or smile scores and do not count as people in a burst.

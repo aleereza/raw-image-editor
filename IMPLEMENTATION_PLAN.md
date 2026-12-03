@@ -312,7 +312,7 @@ The orchestrator merges proposals into the recipe, skipping any parameter you lo
 - **Scene:** frames within a few minutes of each other that look alike (DINOv2 or SigLIP embeddings) under similar light. Similar light means similar as-shot WB and scene brightness, EV₁₀₀ = log₂(N²/t) − log₂(ISO/100). Flash vs. no flash splits a scene.
 - **Near-duplicates** across the whole shoot are found with perceptual hashes plus embeddings.
 - Scenes and bursts drive both the UI and the harmonization step.
-- **Metric:** adjusted Rand index ≥ 0.9 against hand-made groupings on the golden set.
+- **Metric:** bursts and scenes group cleanly on real shoots without frequent manual workarounds (ADR 0027).
 
 ### 4.3 Focus and blur inspector
 The question is "is the **subject** sharp?", not "is the image sharp?". A portrait with a blurred background is mostly soft by design.
@@ -333,10 +333,10 @@ The question is "is the **subject** sharp?", not "is the image sharp?". A portra
   - At f/1.8 on the 35 mm, depth of field at 1 m is only about 6 cm. Focus landing on the eyelashes or ears instead of the eyes is a real, common miss.
   - Neither lens has VR. The shake threshold is about 1/50 s on the 35 mm and 1/150 s on the 100 mm, and twice as fast for pixel-level sharpness on 24 MP. Kids moving indoors in low light are the main source of motion blur.
   - Close-up macro shots with the Tokina have a tiny in-focus zone by design. They're judged on whether the most salient detail is sharp, not on how much of the frame is.
-- **Calibration:** thresholds per focal length, aperture and ISO bucket are fitted on the golden set. Depth of field, from focus distance, focal length and aperture (DX circle of confusion ≈ 0.02 mm), tells whether a sharp background is expected. On the Tokina, whose recorded focus distance is meaningless, the app skips this check.
+- **Calibration:** thresholds start from reasonable defaults and are refined from real-shoot feedback when misses or false alarms show up (ADR 0027). Depth of field, from focus distance, focal length and aperture (DX circle of confusion ≈ 0.02 mm), tells whether a sharp background is expected. On the Tokina, whose recorded focus distance is meaningless, the app skips this check.
 - **v2:** a small CNN trained on your own sharp frames with synthetic defocus and motion kernels plus ISO-matched noise. It's self-supervised, so no manual labels are needed.
 - **UI:** a focus heatmap overlay, and a jump to 100% on the eyes or AF point.
-- **Metric:** recall ≥ 95% on `missed`/`motion` at precision ≥ 80%. Missing a soft photo is worse than a false alarm, because nothing is deleted automatically.
+- **Metric:** missed-focus and motion-blur calls catch genuine failures while keeping Auto-reject rescues low on real shoots. Missing a soft photo is worse than a false alarm, because nothing is deleted automatically.
 
 ### 4.4 Culling: pre-sorting, automation and your decisions
 
@@ -396,7 +396,7 @@ Each photo carries a one-line reason for its pile. When no frame of a burst is p
 
 ### 4.6 White balance
 - **Domain:** linear camera RGB from the raw, with clipped and near-black pixels masked out.
-- **Candidates** (cheap, so all are computed): as-shot WB, gray-world, shades-of-gray, gray-edge, and bright/white-patch. v2 adds a learned estimator (FFCC/FC4-style) trained on public datasets plus your gray-card shots.
+- **Candidates** (cheap, so all are computed): as-shot WB, gray-world, shades-of-gray, gray-edge, and bright/white-patch, plus the learned C5 estimator (ADR 0017, which needs no camera-specific training).
 - **Priors:**
   - The illuminant must lie near the Planckian/daylight locus, mapped into D7100 camera space through the camera's color matrices.
   - Skin tones from detected faces must fall in a plausible skin range, without forcing one particular skin tone.
@@ -408,9 +408,8 @@ Each photo carries a one-line reason for its pile. When no frame of a burst is p
 - **To RawTherapee:** the multipliers are converted to RawTherapee's temperature/green values. RawTherapee's model differs from DNG-style math, so the conversion is handled in two ways:
   - a lookup table, calibrated by rendering neutral targets;
   - a check on the actual render: if the pixels that should be neutral aren't, adjust and re-render once.
-- **Calibration kit** (recommended, about 30 minutes): photograph a gray card or ColorChecker in daylight, shade and flash, and under the actual lamps in your home, since indoor family shots are the hardest case. This gives ground truth for this exact camera, and optionally a custom D7100 camera profile (DCP) built with dcamprof.
-- **Your old white-balance picks:** in RawTherapee you set white balance by clicking a neutral object in the scene. Those values, in your existing sidecars, are ground truth for testing this agent on real shoots. They're used only for testing, not as a style.
-- **Metric:** median angular error ≤ 2.5° on the gray-card shots. Within a harmonized scene, the temperature spread stays ≤ 100 K unless the light changed.
+- **Your old white-balance picks:** in RawTherapee you set white balance by clicking a neutral object in the scene. Those values, in your existing sidecars, are ground truth for testing this agent on real shoots (`rie eval`). They're used only for testing, not as a style. The planned gray-card calibration kit is dropped (ADR 0027).
+- **Metric:** median angular error ≤ 2.5° against your manual white-balance picks in existing sidecars (`rie eval`). Within a harmonized scene, the temperature spread stays ≤ 100 K unless the light changed.
 
 ### 4.7 Exposure and tone
 - **Measure** in scene-linear luminance:
@@ -431,18 +430,18 @@ Each photo carries a one-line reason for its pile. When no frame of a burst is p
 
 ### 4.8 Color
 - **Profiles:**
-  - Input: RawTherapee's bundled `NIKON D7100.dcp`, or a custom DCP from the calibration kit.
+  - Input: RawTherapee's bundled `NIKON D7100.dcp`.
   - Working space: Rec. 2020 (RawTherapee 5.13's new default).
   - Output: sRGB for the full-size JPEG export, since messaging apps, social media and most print labs expect it.
 - **Auto vibrance** is kept modest for the natural look. It's set from chroma statistics, with skin-tone protection, gamut compression and per-scene caps (no neon foliage).
 - **Looks:** named sets of tone and color settings that you build yourself (§4.12). Until you have some, edits use a neutral look.
-- **Metric:** mean ΔE2000 ≤ 3 on ColorChecker patches.
+- **Metric:** natural skin tones and low colour override rates on real shoots (no ColorChecker kit, ADR 0027).
 
 ### 4.9 Technical baseline (rules, not AI)
 - Lens corrections from lensfun (distortion, vignetting, lateral CA), looked up by `LensID`. Both of your lenses are in lensfun 0.3.4's database. The AF-S DX Nikkor 35mm f/1.8G has distortion, TCA and vignetting data. Phase 0 found that the entry matching the Tokina AT-X M100 100mm f/2.8 Pro D Macro has no vignetting data; a few flat-field shots could fill that in later.
 - Demosaicing with AMaZE or RCD. The D7100 has no optical low-pass filter, so it is prone to moiré; compare both on real shots in Phase 0.
 - Capture sharpening with auto radius, plus output sharpening per export size.
-- Noise reduction based on the **effective ISO** = ISO × 2^(exposure push), using a table tuned on the golden set.
+- Noise reduction based on the **effective ISO** = ISO × 2^(exposure push), starting from a reasonable default table and refined from real shoots (ADR 0027).
 - Hot-pixel filtering for long exposures.
 
 ### 4.10 QA (deterministic, on the actual render)
@@ -640,29 +639,21 @@ raw-image-editor/
 ├── profiles/rawtherapee/         # d7100-base.pp3, preview overlay, export profile
 ├── web/                          # Svelte app
 ├── models/                       # weights (git-ignored) + manifest with hashes and licenses
-├── eval/                         # golden-set manifest, labels, metric scripts, reports
 ├── docs/adr/                     # architecture decision records
 ├── scripts/
-└── tests/                        # unit, integration (CC0 sample NEFs), golden regressions
+└── tests/                        # unit, integration (sample NEFs)
 ```
 
 ---
 
 ## 9. Evaluation and testing
 
-**Golden set** (Phase 0): ~200 of your NEFs, plus the calibration-kit shots. Mostly family and kids, the way you actually shoot them:
-- indoor shots under your home's lighting at f/1.8 and high ISO (3200+), including near-misses on focus and motion blur;
-- daylight, shade, flash and backlight;
-- kids bursts and group shots;
-- some 100 mm portraits and macro shots;
-- a few horizons, deliberate tilts and silhouettes.
+**Real-shoot feedback (ADR 0027):** there is no upfront golden set or calibration kit. The app starts from reasonable defaults (calibrated on the Phase 0 samples, real shoots and existing RawTherapee sidecars) and improves gradually as you cull and review normal shoots:
 
-The golden set stays outside the repo (its path is in the config); the repo keeps the manifest and the labels.
-
-**Labels**, made in the app or in tools you already use:
-- focus verdicts and the best frame of each burst, via the culling UI;
-- white-balance references: the manual white balance you set from neutral objects, read from your existing RawTherapee sidecars;
-- tone and color references: the looks you build in the look lab (§4.12). Your old edits were mostly RawTherapee's auto settings, so they aren't used here.
+- **Culling feedback:** every keep, reject, burst pick, Auto-reject rescue and optional quick reason is logged in the catalog, retrains the personal culling model, and drives Claude's `taste.md` drafts.
+- **Edit feedback:** every override, lock, undo and look choice is recorded; the review page reports the untouched share per folder, and `rie claude status` / `/taste.html` compare Claude vs. local override rates.
+- **Targeted rule updates:** when real shoots surface a recurring miss or false alarm (as in ADRs 0018–0021), adjust the rule or agent against those examples and record the change in an ADR.
+- **Offline sidecar checks (`rie eval`):** your existing manual white-balance picks and rotations in RawTherapee `.pp3` sidecars serve as a read-only offline check when changing the WB or straightening agents.
 
 **North-star metric — your effort:**
 - the minutes it takes you to cull 100 photos;
@@ -687,11 +678,11 @@ The golden set stays outside the repo (its path is in the config); the repo keep
 - **Unit:** temperature/tint ↔ multipliers, crop geometry, `.pp3` compile/parse round-trip, grouping.
 - **Property-based:** the crop always lies inside the rotated frame and keeps faces.
 - **Safety:** tests prove the app can't hard-delete or overwrite a file in your folders, and that trashing refuses when the trash isn't on the same drive.
-- **Integration:** CC0 D7100 samples from raw.pixls.us, run in CI.
-- **Golden regression:** every agent or RawTherapee version bump re-runs the golden set and produces a metrics diff plus an image grid. The RawTherapee version is recorded in every recipe.
+- **Integration:** read-only sample NEFs in `~/.cache/rie/samples/` (and CC0 D7100 samples for CI).
+- **Offline regressions:** `rie eval` on existing sidecars when changing white balance or straightening, plus targeted checks from tricky real-shoot cases as they turn up. The RawTherapee version is recorded in every recipe.
 - **UI:** Playwright smoke tests of the cull and review flows.
 
-**Rule:** no threshold goes into the code without a golden-set number behind it.
+**Rule (ADR 0027):** start from reasonable defaults; when a threshold changes, back it with real-shoot evidence, catalog outcomes or `rie eval` numbers and record it in an ADR.
 
 ---
 
@@ -699,15 +690,14 @@ The golden set stays outside the repo (its path is in the config); the repo keep
 
 Estimates are in weeks of focused part-time work with AI-assisted coding. They set the order, not deadlines. Each phase ends with something you can use.
 
-### Phase 0 — Foundations and spikes · done, waiting for your review
-Pushed as branch `claude/phase-0-599a9b`:
+### Phase 0 — Foundations and spikes · done
+Pushed as branch `claude/phase-0-599a9b` (the originally planned golden set and calibration-kit shots were dropped in ADR 0027):
 - the scaffold, `rie render` and `rie check`;
 - six ADRs in `docs/adr/`;
 - 88 passing tests.
 
-Still to do: the golden set and the calibration-kit shots, which need you. The original scope was:
+The original scope was:
 - Scaffolding: uv, ruff, pytest, `AGENTS.md` / `CLAUDE.md`, `PROJECT_STATUS.md`, `config.example.toml`.
-- Golden set and calibration-kit shots.
 - Spikes, each ending in a short ADR under `docs/adr/`:
   1. **RawTherapee CLI:**
      - render a D7100 NEF from stacked partial profiles;
@@ -722,7 +712,7 @@ Still to do: the golden set and the calibration-kit shots, which need you. The o
 - **Exit:** `rie render IMG.NEF --recipe r.json` produces a correct JPEG, and D1–D7 are confirmed or changed.
 
 ### Phase 1 — Fast, partly automatic culling · MVP 1 "cull in a fraction of the time" (~3 weeks)
-Built on branch `claude/phase-1-culling` and waiting for your review and a first real shoot. ADRs 0007–0009 record what changed: the trash is implemented without send2trash, every threshold is provisional until the golden set exists, scenes use a colour layout instead of embeddings for now, and the pairwise burst ranker is not built yet. [PROJECT_STATUS.md](PROJECT_STATUS.md) lists what was measured against the targets.
+Built on branch `claude/phase-1-culling` and merged into `master`. ADRs 0007–0009 record what changed: the trash is implemented without send2trash, baseline thresholds start from the Phase 0 samples and refine from real shoots (ADR 0027), scenes use a colour layout instead of embeddings for now, and the pairwise burst ranker is not built yet. [PROJECT_STATUS.md](PROJECT_STATUS.md) lists what was measured against the targets.
 
 - Catalog and migrations; `rie open <folder>` (scan, RAW+JPEG pairing, re-linking by content hash); external-drive detection; exiftool batch.
 - Geeqie-fast viewing: embedded JPEGs extracted and screen-size copies cached when a folder opens; the browser prefetches neighbors.
@@ -738,7 +728,7 @@ Built on branch `claude/phase-1-culling` and waiting for your review and a first
 - **Exit:**
   - a real 300-frame shoot is culled end to end in the app, noticeably faster than in Geeqie;
   - at least 30% of the photos are decided automatically, and you change fewer than 5% of those;
-  - the focus recall target is met on the golden set;
+  - missed-focus and blur rejects match your eye on real shoots (low rescue rate from Auto-reject);
   - originals are untouched.
 
 ### Phase 2 — Auto-edit agents v1 · MVP 2 "everything you keep comes out edited" (~3–4 weeks)
@@ -748,17 +738,17 @@ Built on branch `claude/phase-1-culling` and waiting for your review and a first
 - Looks: the neutral default, the look lab, and choosing a look per scene (§4.12).
 - Review UI (before/after, reason chips, nudges, locks, apply to scene, open in RawTherapee) and the RawTherapee GUI round-trip.
 - Export: full-size JPEGs into `jpg/`.
-- **Exit:** ≥ 70% of kept golden-set photos need no override (re-baselined after Phase 0), and per-agent metrics are reported.
+- **Exit:** ≥ 70% of kept photos on real shoots need no override, and per-agent metrics are reported.
 
 ### Phase 3 — Claude passes and MCP (~2 weeks)
 - MCP server: read, previews, burst sheets, crop/zoom, suggest frames, propose edits, render. Nothing destructive.
 - Headless runner: starts `claude -p` per folder, in chunks that resume, with response caching and progress in the UI.
 - Culling pass: burst sheets plus your taste notes → Claude's suggested frame and reason in the cull view. Claude also drafts taste-note updates from your disagreements.
-- Editing pass on everything you keep, with bounded changes and `crop_zoom`, A/B-tested against no editing pass on the golden set.
+- Editing pass on everything you keep, with bounded changes and `crop_zoom`, measured against local-only edits on real shoots (override rate in `rie claude status` and `/taste.html`).
 - Interactive use from Claude Code ("ask anything").
 - Look lab with Claude: variations generated from a description of the look you want.
 - **Exit:**
-  - Claude's suggestion is your pick in most bursts (target set after Phase 0);
+  - Claude's suggestion is your pick in most bursts;
   - the editing pass measurably reduces your overrides;
   - a plain-language request from Claude Code lands on a scene and is reviewed in the UI.
 
@@ -789,7 +779,7 @@ Built on branch `claude/phase-1-culling` and waiting for your review and a first
 | Over-correction kills the mood | Warm-scene detection, partial corrections, Claude's editing pass, respect for in-camera exposure compensation, confidence routing, one-key reset |
 | Straightening + cropping cuts off heads | Face- and subject-aware crop check; reduce the correction or flag |
 | Burst suggestions favor the wrong things (e.g. smiles over real moments) | They're only suggestions, with Claude's reason shown; per-scene weights; the ranking learns from your picks |
-| Skin-tone bias in WB or exposure | Per-person relative targets with no single "correct" skin tone; diverse skin tones in the golden set |
+| Skin-tone bias in WB or exposure | Per-person relative targets with no single "correct" skin tone; checked across real shoots |
 | Model licenses | Personal use only, so non-commercial weights are acceptable; the manifest still records licenses in case that changes |
 | Privacy (faces, cloud) | No identity recognition; Claude sees only downscaled previews and sheets; per-folder opt-out and `--no-claude` |
 | Claude's passes hit your plan's usage limits on a big folder | One sheet per burst instead of one image per frame; local checks first; runs work in chunks that pause and resume |
@@ -834,6 +824,7 @@ Built on branch `claude/phase-1-culling` and waiting for your review and a first
 | 22 | Looks | You build named looks for different scenarios in the look lab; neutral until then | v0.5 | §4.12 |
 | 23 | Ratings | None: the app neither rates photos nor reads RawTherapee's ratings | ADR 0010 | §3.3, §6 |
 | 24 | Culling view | Every photo in one grid by scene, each burst one tile; a mark on every photo says what Done culling does and who decided; the piles become filters; `G` keeps a burst's frame and rejects its open frames, so each `G` adds a keep, and a whole burst can be rejected at once | ADR 0011 | §4.4, §6 |
+| 25 | Evaluation | No upfront golden set or calibration kit: start from reasonable defaults and improve gradually from real-shoot feedback, catalog metrics and `rie eval` on existing sidecars | ADR 0027 | §4, §9, §10 |
 
 **Still open:** nothing blocking. Backups wait for the NAS: once it's there, the app can copy each finished folder to it and verify the copy.
 

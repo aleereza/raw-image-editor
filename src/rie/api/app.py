@@ -232,7 +232,7 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
 
     @app.get("/api/browse")
     def browse(path: str | None = None, conn: sqlite3.Connection = Depends(db)) -> dict[str, Any]:
-        """The subfolders of a folder (by default the photos folder), newest name first, to pick one to open."""
+        """The subfolders of a folder (by default the photos folder), most recently modified first, to pick one."""
         start = Path(path).expanduser() if path else (cfg.paths.photos or Path.home())
         try:
             location = locations.locate(start, cfg)
@@ -244,28 +244,42 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
         opened = {
             (r["drive_uuid"], r["path"]): r["id"] for r in conn.execute("SELECT id, drive_uuid, path FROM folders")
         }
-        entries = []
+        entries: list[tuple[int, str, dict[str, Any]]] = []
         try:
             with os.scandir(folder) as listing:
                 for entry in listing:
                     if entry.name.startswith(".") or not entry.is_dir(follow_symlinks=False):
                         continue
+                    try:
+                        mtime_ns = entry.stat(follow_symlinks=False).st_mtime_ns
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        mtime_ns = 0
                     child = locations.Location(
                         location.drive_uuid,
                         os.path.join(location.path, entry.name) if location.on_drive else str(folder / entry.name),
                     )
                     entries.append(
-                        {
-                            "name": entry.name,
-                            "path": str(folder / entry.name),
-                            "folder_id": opened.get((child.drive_uuid, os.path.normpath(child.path))),
-                        }
+                        (
+                            mtime_ns,
+                            entry.name.lower(),
+                            {
+                                "name": entry.name,
+                                "path": str(folder / entry.name),
+                                "folder_id": opened.get((child.drive_uuid, os.path.normpath(child.path))),
+                            },
+                        )
                     )
         except PermissionError as exc:
             raise HTTPException(403, f"cannot list {folder}") from exc
-        entries.sort(key=lambda e: e["name"].lower(), reverse=True)
+        entries.sort(key=lambda item: (item[0], item[1]), reverse=True)
         parent = folder.parent if folder.parent != folder else None
-        return {"path": str(folder), "parent": str(parent) if parent else None, "folders": entries}
+        return {
+            "path": str(folder),
+            "parent": str(parent) if parent else None,
+            "folders": [item[2] for item in entries],
+        }
 
     @app.get("/api/folders/{folder_id}")
     def folder(folder_id: int, conn: sqlite3.Connection = Depends(db)) -> dict[str, Any]:

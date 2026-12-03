@@ -610,7 +610,15 @@
       {#if ui.view === "folders"}
         <Folders />
       {:else if ui.mode === "compare" && current}
-        <Compare photo={current} onselect={(id: number) => select(id)} onpick={(p: Photo) => pick(p)} />
+        <Compare
+          photo={current}
+          onselect={(id: number) => select(id)}
+          onopen={(p: Photo) => {
+            select(p.id, false);
+            ui.zoom = false;
+            ui.mode = "loupe";
+          }}
+        />
       {:else if tiles.length === 0}
         <p class="empty muted">
           {emptyText}

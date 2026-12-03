@@ -3,13 +3,13 @@
   import { analysisFor, burstOf, markOf, markText, ui } from "../lib/state.svelte";
   import Mark from "./Mark.svelte";
 
-  let { photo, onselect, onpick }: { photo: Photo; onselect: (id: number) => void; onpick: (p: Photo) => void } = $props();
+  let { photo, onselect, onopen }: { photo: Photo; onselect: (id: number) => void; onopen: (p: Photo) => void } = $props();
 
   const frames = $derived(burstOf(photo, ui.photos));
   let analyses = $state<Record<number, Analysis>>({});
 
-  // A double-click picks a frame only when both clicks land in compare: double-clicking a burst in the grid opens
-  // compare on the first click, and its second click must not pick or select the frame that happens to be there.
+  // A double-click opens a frame in the loupe only when both clicks land in compare, so a stray click arriving right
+  // after opening compare from the grid cannot open or select whichever frame happens to be under the pointer.
   let armed: number | null = null;
   function click(event: MouseEvent, frame: Photo) {
     if (event.detail > 1 && armed !== frame.id) return;
@@ -66,7 +66,7 @@
         class:active={frame.id === photo.id}
         class:rejected={mark.verdict === "reject"}
         onclick={(event) => click(event, frame)}
-        ondblclick={() => armed === frame.id && onpick(frame)}
+        ondblclick={() => armed === frame.id && onopen(frame)}
       >
         <div class="shot">
           <img src={urls.screen(frame)} alt={frame.name} />
@@ -122,7 +122,7 @@
   {/if}
   <p class="hint muted">
     <kbd>←</kbd><kbd>→</kbd> frame, then on past the burst · <kbd>↑</kbd><kbd>↓</kbd> photo or burst · <kbd>N</kbd> next to decide · <kbd>G</kbd> keep
-    it and reject the open frames · <kbd>F</kbd> reject · <kbd>U</kbd> clear · <kbd>C</kbd> this frame in the loupe · <kbd>Esc</kbd> back to the grid
+    it and reject the open frames · <kbd>F</kbd> reject · <kbd>U</kbd> clear · <kbd>C</kbd> or double-click: this frame in the loupe · <kbd>Esc</kbd> back to the grid
   </p>
 </div>
 
