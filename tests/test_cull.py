@@ -1,4 +1,5 @@
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -6,7 +7,7 @@ import pytest
 
 from rie import catalog, config
 from rie.analysis import focus, sharpness
-from rie.cull import actions, piles, rules
+from rie.cull import actions, claude, piles, rules
 from rie.cull import model as model_mod
 from tests import guard
 
@@ -387,15 +388,22 @@ def test_the_model_learns_and_activates_when_it_agrees_better(tmp_path):
     assert Path(conn.execute("SELECT path FROM cull_models WHERE id = ?", (first,)).fetchone()[0]).is_file()
 
 
-def test_a_model_trained_on_older_features_is_set_aside(tmp_path):
+@pytest.mark.parametrize(
+    "older",
+    [
+        [*model_mod.FEATURES[:25], "rating", *model_mod.FEATURES[25:]],  # before ADR 0010: the rating too
+        [name for name in model_mod.FEATURES if name not in claude.FEATURES],  # before ADR 0025: no Claude calls
+    ],
+    ids=["rating", "without-claude"],
+)
+def test_a_model_trained_on_older_features_is_set_aside(tmp_path, older):
     cfg = config.parse({"paths": {"data": str(tmp_path)}})
     conn = catalog.connect(cfg.catalog_path)
     add_outcomes(conn, 1, 90, "2026-01-01")
     result = model_mod.train(conn, cfg)
     assert result.promoted and result.model_id is not None
-    # A version from before ADR 0010 also used the rating.
     info = json.loads(conn.execute("SELECT info FROM cull_models WHERE id = ?", (result.model_id,)).fetchone()[0])
-    info["features"] = [*model_mod.FEATURES[:25], "rating", *model_mod.FEATURES[25:]]
+    info["features"] = older
     conn.execute("UPDATE cull_models SET info = ? WHERE id = ?", (json.dumps(info), result.model_id))
     assert model_mod.active_model(conn) is None  # the rules sort until the next Done culling
     with pytest.raises(model_mod.OutdatedModel):
@@ -404,3 +412,249 @@ def test_a_model_trained_on_older_features_is_set_aside(tmp_path):
     retrained = model_mod.train(conn, cfg)
     assert retrained.promoted and retrained.previous is None  # the outdated version isn't compared
     assert model_mod.active_model(conn)[0] == f"model:{retrained.model_id}"  # type: ignore[index]
+
+
+# --- Claude's burst calls (ADR 0025) -------------------------------------------------------------------------------
+
+CALL = claude.BurstCall(best=5, ranking=(5, 4, 3), rejects=frozenset({3}), reason="#3: eyes open")
+
+
+def call_on(conn, burst_id, best, ranking, rejects, reason=CALL.reason, folder_id=1):
+    """Store Claude's call on a burst, as `rie claude cull` does."""
+    conn.execute(
+        "INSERT INTO burst_suggestions (burst_id, folder_id, best_image_id, ranking, reject_ids, reason, source, "
+        "created_at) VALUES (?, ?, ?, ?, ?, ?, 'claude:cull@1', 'now')",
+        (burst_id, folder_id, best, json.dumps(ranking), json.dumps(rejects), reason),
+    )
+
+
+def stored_features(conn, table="suggestions"):
+    return {i: json.loads(f) for i, f in conn.execute(f"SELECT image_id, features FROM {table}")}
+
+
+def test_claudes_features_come_from_its_call_on_the_burst():
+    assert CALL.features(5) == {"claude_pick": 1.0, "claude_rank": 1.0, "claude_reject": 0.0}
+    assert CALL.features(4) == {"claude_pick": 0.0, "claude_rank": 2.0, "claude_reject": 0.0}
+    assert CALL.features(3) == {"claude_pick": 0.0, "claude_rank": 3.0, "claude_reject": 1.0}
+    unranked = CALL.features(7)  # a frame Claude's ranking doesn't hold
+    assert (unranked["claude_pick"], unranked["claude_reject"]) == (0.0, 0.0) and math.isnan(unranked["claude_rank"])
+    assert all(math.isnan(v) for v in claude.features(None, 5).values())  # no call: missing, not "not picked"
+    assert model_mod.FEATURES[-3:] == claude.FEATURES and len(model_mod.FEATURES) == 40
+
+
+def test_claudes_call_counts_once():
+    def sort(image_id, decision, kind, pile, weighed):
+        return piles.with_claude(CALL, image_id, 3, decision, kind, "the checks", pile, weighed=weighed)
+
+    # Without a model that weighs it, Claude's call applies as ADR 0022's re-sort, for the owner to decide.
+    assert sort(5, "reject", "eyes", "your_call", False) == ("keep", "expression", "Claude: #3: eyes open", "your_call")
+    assert sort(3, "reject", "duplicates", "auto_reject", False) == (
+        "reject",
+        "expression",
+        "Claude would reject (#3 is better): #3: eyes open",
+        "auto_reject",
+    )
+    assert sort(4, "keep", "expression", "auto_keep", False) == (
+        "reject",
+        "expression",
+        "Claude prefers #3: #3: eyes open",
+        "your_call",
+    )
+    assert sort(4, "reject", "duplicates", "auto_reject", False) == (
+        "reject",
+        "duplicates",
+        "the checks",
+        "auto_reject",
+    )
+    # A model that weighs it holds it in its probability: no decision or kind changes, the reason gives Claude's
+    # view, and the owner decides where the two point different ways.
+    assert sort(5, "reject", "eyes", "your_call", True) == (
+        "reject",
+        "eyes",
+        "the checks; Claude picked it: #3: eyes open",
+        "your_call",
+    )
+    assert sort(5, "keep", "expression", "auto_keep", True) == (
+        "keep",
+        "expression",
+        "the checks; Claude picked it: #3: eyes open",
+        "auto_keep",
+    )
+    assert sort(4, "keep", "expression", "auto_keep", True) == (
+        "keep",
+        "expression",
+        "the checks; Claude prefers #3: #3: eyes open",
+        "your_call",
+    )
+    assert sort(4, "reject", "duplicates", "auto_reject", True) == (
+        "reject",
+        "duplicates",
+        "the checks; Claude prefers #3: #3: eyes open",
+        "auto_reject",
+    )
+    assert sort(3, "keep", "expression", "your_call", True)[2:] == (
+        "the checks; Claude would reject it (#3 is better): #3: eyes open",
+        "your_call",
+    )
+    for weighed in (False, True):  # a hard technical auto-reject stays as it is
+        assert sort(5, "reject", "technical", "auto_reject", weighed) == (
+            "reject",
+            "technical",
+            "the checks",
+            "auto_reject",
+        )
+
+
+def test_the_sort_stores_claudes_features_and_done_culling_trains_on_the_same(folder):
+    cfg, conn, _shoot, _top = folder
+    call_on(conn, 1, best=5, ranking=[5, 4, 3], rejects=[3])
+    piles.sort_folder(conn, 1)
+    stored = stored_features(conn)
+    assert [stored[5][name] for name in claude.FEATURES] == [1.0, 1.0, 0.0]
+    assert [stored[4][name] for name in claude.FEATURES] == [0.0, 2.0, 0.0]
+    assert [stored[3][name] for name in claude.FEATURES] == [0.0, 3.0, 1.0]
+    assert all(stored[i][name] is None for i in (1, 2, 6) for name in claude.FEATURES)  # single shots
+    # No model weighs Claude's call yet, so the sort applies it as ADR 0022 does.
+    assert tuple(pile_of(conn, 5)) == ("your_call", "keep", "expression")
+    assert tuple(pile_of(conn, 4)) == ("your_call", "reject", "expression")
+    assert tuple(pile_of(conn, 3)) == ("auto_reject", "reject", "expression")
+    actions.done_culling(conn, cfg, 1, train=False)
+    assert stored_features(conn, "cull_outcomes") == stored
+
+
+def test_a_folder_that_does_not_allow_claude_is_sorted_without_its_calls(folder):
+    _cfg, conn, _shoot, _top = folder
+    call_on(conn, 1, best=5, ranking=[5, 4, 3], rejects=[3])
+    conn.execute("UPDATE folders SET claude = 0 WHERE id = 1")
+    piles.sort_folder(conn, 1)
+    stored = stored_features(conn)
+    assert all(stored[i][name] is None for i in stored for name in claude.FEATURES)
+    assert tuple(pile_of(conn, 4)) == ("your_call", "keep", "expression")  # as before Claude's pass
+    assert tuple(pile_of(conn, 5)) == ("your_call", "reject", "eyes")
+
+
+def frame(rank, size=3, *, blur=0.4, closed=0, call=None, image_id=0):
+    """One photo's features as the sort computes them: the local measures, then Claude's call on its burst."""
+    focus_result = {"verdict": "sharp" if blur < 1 else "soft", "subject_blur": blur, "background_blur": 0.8}
+    burst = {"size": size, "rank": rank, "gap": 0.1 * (rank - 1), "closed_eyes": closed}
+    return {**rules.features({}, focus_result, burst, LOOK, [], {}), **claude.features(call, image_id)}
+
+
+def shoot(folder_id, bursts, singles, *, judged, owner):
+    """A culled folder's photos as (image id, features, final call, burst id).
+
+    Each burst has three frames, ranked 1-3 by the app. Where `judged`, Claude picks the frame ranked `b % 3 + 1` and
+    would reject the frame after it; `owner(rank, pick, closed)` gives the owner's call on a burst frame (`pick` is
+    None where Claude didn't judge the burst). In every fourth burst, that frame has closed eyes. Single shots are
+    kept when sharp; one in three is blurred and rejected.
+    """
+    photos = []
+    for b in range(bursts):
+        ids = [folder_id * 1000 + 3 * b + j for j in range(3)]
+        best = ids[b % 3]
+        call = claude.BurstCall(best, (best, *(i for i in ids if i != best)), frozenset({ids[(b + 1) % 3]}), "")
+        for rank, image_id in enumerate(ids, start=1):
+            closed = int(b % 4 == 0 and image_id == best)
+            features = frame(rank, closed=closed, call=call if judged else None, image_id=image_id)
+            final = owner(rank, image_id == best if judged else None, closed)
+            photos.append((image_id, features, final, folder_id * 1000 + 500 + b))
+    for s in range(singles):
+        image_id = folder_id * 1000 + 800 + s
+        blurred = s % 3 == 0
+        photos.append((image_id, frame(1, 1, blur=2.5 if blurred else 0.4), "reject" if blurred else "keep", None))
+    return photos
+
+
+def add_culled(conn, folder_id, culled_at, photos):
+    conn.execute(
+        "INSERT INTO folders (id, path, name, opened_at, culled_at) VALUES (?, ?, 'f', 'now', ?)",
+        (folder_id, f"/f{folder_id}", culled_at),
+    )
+    for image_id, features, final, burst_id in photos:
+        conn.execute(
+            "INSERT INTO images (id, folder_id, name, kind, size, mtime_ns, quick_hash, scanned_at) "
+            "VALUES (?, ?, ?, 'raw', 1, 0, 'q', 'now')",
+            (image_id, folder_id, f"DSC_{image_id:05d}.NEF"),
+        )
+        conn.execute(
+            "INSERT INTO cull_outcomes (folder_id, image_id, final, decided_by, suggestion, kind, features, "
+            "burst_id, at) VALUES (?, ?, ?, 'owner', 'keep', 'expression', ?, ?, 'now')",
+            (
+                folder_id,
+                image_id,
+                final,
+                catalog.dumps({k: (None if v != v else v) for k, v in features.items()}),
+                burst_id,
+            ),
+        )
+
+
+def trained(conn, cfg):
+    result = model_mod.train(conn, cfg)
+    assert result.model_id is not None
+    path = conn.execute("SELECT path FROM cull_models WHERE id = ?", (result.model_id,)).fetchone()[0]
+    return result, model_mod.load(path)
+
+
+def agreement(clf, photos):
+    p = np.array(model_mod.predict(clf, [features for _i, features, _final, _b in photos]))
+    return float(np.mean((p >= 0.5) == np.array([final == "reject" for *_x, final, _b in photos])))
+
+
+def test_the_model_learns_claudes_call_and_is_as_good_without_it(tmp_path):
+    """On photos without Claude's call, a model trained with Claude's features agrees with the owner as well as one
+    that never had them; on photos with Claude's call, it agrees better (ADR 0025)."""
+
+    def rank_one(rank, pick, closed):
+        return "keep" if rank == 1 else "reject"
+
+    def claudes_pick(rank, pick, closed):
+        return "keep" if pick else "reject"
+
+    without_pass = shoot(2, 30, 30, judged=False, owner=rank_one)
+    with_pass = shoot(3, 30, 30, judged=True, owner=claudes_pick)
+    stripped = [(i, {**f, **claude.features(None, i)}, final, b) for i, f, final, b in with_pass]
+    models = {}
+    for name, second in (("with", with_pass), ("without", stripped)):
+        cfg = config.parse({"paths": {"data": str(tmp_path / name)}})
+        conn = catalog.connect(cfg.catalog_path)
+        add_culled(conn, 2, "2026-01-01", without_pass)
+        add_culled(conn, 3, "2026-02-01", second)
+        models[name] = trained(conn, cfg)
+        conn.close()
+    (with_result, with_claude), (without_result, without_claude) = models["with"], models["without"]
+    assert with_result.weighs_claude and "Claude" in with_result.note
+    assert not without_result.weighs_claude  # no photo had Claude's call: the sort applies it as before
+
+    unjudged = shoot(4, 20, 20, judged=False, owner=rank_one)  # a later folder where the pass did not run
+    judged = shoot(5, 20, 20, judged=True, owner=claudes_pick)
+    assert agreement(with_claude, unjudged) >= max(agreement(without_claude, unjudged), 0.95)
+    assert agreement(with_claude, judged) >= max(agreement(without_claude, judged) + 0.2, 0.95)
+
+
+def test_a_model_that_weighs_claudes_call_does_not_count_it_again(folder):
+    cfg, conn, _shoot, _top = folder
+    call_on(conn, 1, best=5, ranking=[5, 4, 3], rejects=[3])  # Claude picks the frame with closed eyes
+    add_outcomes(conn, 2, 90, "2026-01-01")  # culled before any Claude pass
+    first = model_mod.train(conn, cfg)
+    assert first.promoted and not first.weighs_claude
+    piles.sort_folder(conn, 1)
+    assert tuple(pile_of(conn, 5)) == ("your_call", "keep", "expression")  # applied as ADR 0022 does
+    reason = conn.execute("SELECT reason FROM suggestions WHERE image_id = 5").fetchone()[0]
+    assert reason == "Claude: #3: eyes open"
+
+    # The owner kept Claude's pick when its eyes were open, and rejected it when they were closed.
+    def open_pick(rank, pick, closed):
+        return "keep" if pick and not closed else "reject"
+
+    add_culled(conn, 3, "2026-02-01", shoot(3, 40, 30, judged=True, owner=open_pick))
+    second = model_mod.train(conn, cfg)
+    assert second.promoted and second.weighs_claude and model_mod.weighs_claude(conn)
+    piles.sort_folder(conn, 1)
+    pile, decision, p, reason = conn.execute(
+        "SELECT pile, decision, probability, reason FROM suggestions WHERE image_id = 5"
+    ).fetchone()
+    assert (pile, decision) == ("your_call", "reject")  # the model's call, not Claude's pick once more
+    assert p >= 0.5 and reason == "eyes closed; Claude picked it: #3: eyes open"
+    local_best = conn.execute("SELECT decision, reason FROM suggestions WHERE image_id = 4").fetchone()
+    assert local_best[0] == "reject" and local_best[1].endswith("; Claude prefers #3: #3: eyes open")

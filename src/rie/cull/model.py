@@ -6,6 +6,9 @@ becomes active only if, on the most recent folder, which no earlier version has 
 least as well as the rules and the version before it (cross-validated by burst, so frames of one burst never sit
 on both sides). Every version is kept in `cull_models` and in `<paths.data>/models/`, so a worse one can be rolled
 back. Until enough decisions exist (60 photos, 10 of each kind of call), the rules alone sort the folders.
+
+Claude's call on a photo's burst gives three of the features (ADR 0025), missing where there is none. A version whose
+probability moves with them weighs Claude's call, so the sort doesn't apply that call again (`piles.with_claude`).
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import numpy as np
 
 from .. import catalog
 from ..config import Config
+from . import claude
 from .rules import VERDICTS
 
 FEATURES = (
@@ -56,7 +60,9 @@ FEATURES = (
     "flash",
     "rt_trash",
     *(f"verdict_{v}" for v in VERDICTS),
+    *claude.FEATURES,
 )
+CLAUDE_COLUMNS = [FEATURES.index(name) for name in claude.FEATURES]
 MIN_SAMPLES = 60
 MIN_PER_CLASS = 10
 
@@ -90,6 +96,7 @@ class TrainResult:
     previous: float | None = None  # the active model before, on the same photos
     model_id: int | None = None
     note: str = ""
+    weighs_claude: bool = False  # its probability moves with Claude's burst calls (ADR 0025)
 
 
 def _outcomes(conn: sqlite3.Connection) -> list[sqlite3.Row]:
@@ -110,14 +117,32 @@ class OutdatedModel(ValueError):
 def current(row: sqlite3.Row) -> bool:
     """Whether a stored version was trained on today's features.
 
-    A version trained before ADR 0010 also used the photo's rating. It is set aside: the rules sort until the next
-    Done culling trains a new version, and it can't be rolled back to.
+    A version trained on another list (before ADR 0010 it also used the photo's rating; before ADRs 0018, 0019 and
+    0025 it lacked the luminance measures, the AF point's measures and Claude's burst calls) is set aside: the rules
+    sort until the next Done culling trains a new version, and it can't be rolled back to.
     """
     return catalog.loads(row["info"], {}).get("features") == list(FEATURES)
 
 
 def usable(row: sqlite3.Row) -> bool:
     return current(row) and Path(row["path"]).is_file()
+
+
+def weighs_claude(conn: sqlite3.Connection) -> bool:
+    """Whether the active version's probability moves with Claude's burst calls, as measured when it was trained."""
+    row = _active(conn)
+    return row is not None and usable(row) and bool(catalog.loads(row["info"], {}).get("weighs_claude"))
+
+
+def _moves_with_claude(clf: Any, x: np.ndarray) -> bool:
+    """Whether the classifier's probability on any photo it was trained on changes once Claude's call is missing.
+
+    A version trained where no photo had Claude's call, or that never splits on it, does not weigh it: the sort then
+    applies Claude's call as ADR 0022 did.
+    """
+    without = x.copy()
+    without[:, CLAUDE_COLUMNS] = np.nan
+    return bool(np.any(clf.predict_proba(x)[:, 1] != clf.predict_proba(without)[:, 1]))
 
 
 _loaded: dict[str, Any] = {}
@@ -183,6 +208,7 @@ def train(conn: sqlite3.Connection, cfg: Config) -> TrainResult:
 
     clf = _new_classifier()
     clf.fit(x, y)
+    weighs = _moves_with_claude(clf, x)
     models_dir = cfg.paths.data / "models"
     models_dir.mkdir(parents=True, exist_ok=True)
     number = int(conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM cull_models").fetchone()[0])
@@ -190,7 +216,12 @@ def train(conn: sqlite3.Connection, cfg: Config) -> TrainResult:
     with open(path, "wb") as fh:  # the app's own file in its data folder
         pickle.dump(clf, fh)
     promoted = agreement >= baseline and (previous is None or agreement >= previous)
-    info = {"features": list(FEATURES), "replay_folder": latest_folder, "replay_photos": int(replay.sum())}
+    info = {
+        "features": list(FEATURES),
+        "replay_folder": latest_folder,
+        "replay_photos": int(replay.sum()),
+        "weighs_claude": weighs,
+    }
     with catalog.transaction(conn):
         if promoted:
             conn.execute("UPDATE cull_models SET active = 0")
@@ -203,8 +234,9 @@ def train(conn: sqlite3.Connection, cfg: Config) -> TrainResult:
         f"agrees with you on {agreement:.0%} of the latest folder (the app's sort: {baseline:.0%}"
         + (f", the previous model: {previous:.0%}" if previous is not None else "")
         + ")"
+        + ("; it weighs Claude's burst calls" if weighs else "")
     )
-    return TrainResult(promoted, n, agreement, baseline, previous, int(cur.lastrowid or 0), note)
+    return TrainResult(promoted, n, agreement, baseline, previous, int(cur.lastrowid or 0), note, weighs)
 
 
 def rollback(conn: sqlite3.Connection, model_id: int) -> None:

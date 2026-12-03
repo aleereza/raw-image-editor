@@ -99,6 +99,7 @@ def add_claude_routes(
         folder_row(conn, folder_id)
         with catalog.transaction(conn):
             conn.execute("UPDATE folders SET claude = ? WHERE id = ?", (int(body.enabled), folder_id))
+        piles.sort_folder(conn, folder_id)  # Claude's calls count in a folder's sort only while it allows Claude
         return {"folder_id": folder_id, "claude": body.enabled}
 
     @app.post("/api/folders/{folder_id}/claude/cull")

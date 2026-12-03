@@ -346,7 +346,11 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
             "WHERE i.folder_id = ? AND i.state != 'missing' ORDER BY i.capture_time, i.shutter_count, i.name",
             (folder_id,),
         ).fetchall()
-        cb_by_burst = claude_bursts.folder_burst_suggestions(conn, folder_id)
+        allows_claude = conn.execute("SELECT claude FROM folders WHERE id = ?", (folder_id,)).fetchone()
+        # Claude's calls show only while the folder allows Claude, as they count in its sort (ADR 0025).
+        cb_by_burst = (
+            claude_bursts.folder_burst_suggestions(conn, folder_id) if allows_claude and allows_claude[0] else {}
+        )
         pos_by_id: dict[int, int] = {}
         for r in rows:
             b = catalog.loads(r["burst"], {}) or {}
