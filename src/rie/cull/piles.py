@@ -118,11 +118,15 @@ def folder_inputs(conn: sqlite3.Connection, folder_id: int) -> list[dict]:
         i = r["id"]
         focus_result = analyses.get((i, "focus"), {})
         stored = analyses.get((i, "sharpness"), {})
-        if focus_result.get("af_box") and stored.get("blur"):
-            # The AF point on its own (ADR 0019), from the blur map the analysis stored: no photo is read again.
+        af = focus_result.get("af_box")
+        check_frame = focus_result.get("verdict") in rules.BLUR_VERDICTS
+        if stored.get("blur") and (af or check_frame):
+            # The frame check also works without a named AF point. Decode the stored map once (ADRs 0019 and 0032).
             blur = sharpness.decode_map(stored["blur"], stored["rows"], stored["cols"])
-            boxes = [f["box"] for f in faces[i]]
-            focus_result = {**focus_result, **focus.af_measures(blur, focus_result["af_box"], boxes)}
+            if af:
+                focus_result.update(focus.af_measures(blur, af, [f["box"] for f in faces[i]]))
+            if check_frame:
+                focus_result["soft_frame_reason"] = focus.soft_frame_reason(blur)
         out.append(
             {
                 "image_id": i,

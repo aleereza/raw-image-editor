@@ -15,11 +15,10 @@ A face away from the AF point usually is the subject: focusing with one point an
 from it. But when the camera focused on an object with a small face far behind it, the soft eyes are no clear miss.
 When a folder is sorted, the AF point is therefore also measured on its own, from the blur map the catalog keeps
 (`af_measures`). A missed focus is unclear when the AF point is sharp and no face lies near it (`unclear_miss`,
-ADR 0019).
+ADR 0019). The same map shows whether any measurable part of a soft frame is sharp (ADR 0032).
 
-The thresholds are provisional: they were set on the Phase 0 samples, not on the golden set, which the owner has
-not shot yet (plan §9's rule). `eval` fitting replaces them. Burst ranking compares frames with each other, which
-matters more than these absolute values.
+The thresholds start from the Phase 0 samples and are refined from real shoots (ADR 0027). Burst ranking
+compares frames with each other.
 """
 
 from __future__ import annotations
@@ -36,6 +35,7 @@ SHARP = 1.0  # blur (half-resolution pixels) at or below which the subject count
 SOFT = 1.8  # blur above which a soft subject is a technical failure on its own; provisional
 MISSED_RATIO = 0.6  # background blur below this share of the subject's blur means focus landed elsewhere
 DIRECTIONAL = 1.7  # anisotropy above which a tile's blur counts as directional
+MIN_FRAME_TILES = 20  # minimum measurements for a frame-wide conclusion (shake or no sharp detail)
 SHAKE_SHARE = 0.55  # share of textured tiles blurred in one shared direction that means camera shake
 HANDHELD_FACTOR = 1.5  # handheld limit: 1 / (1.5 x focal length) seconds, no VR (plan §4.3)
 AWAY = 4.0  # face sizes from the AF point beyond which a face is not where the camera focused; provisional (ADR 0019)
@@ -102,6 +102,14 @@ def _mask(shape: tuple[int, int], boxes: list[list[float]]) -> np.ndarray:
         c1, r1 = min(int(np.ceil((x + w) * cols)), cols), min(int(np.ceil((y + h) * rows)), rows)
         mask[r0:r1, c0:c1] = True
     return mask
+
+
+def soft_frame_reason(blur: np.ndarray) -> str | None:
+    """Give a reason only if enough tiles are measurable and every one is soft (ADR 0032)."""
+    measured = blur[np.isfinite(blur)]
+    if measured.size < MIN_FRAME_TILES or np.any(measured <= SHARP):
+        return None
+    return f"no sharp detail in any of {measured.size} measured regions"
 
 
 def af_blur(blur: np.ndarray, af: list[float]) -> float | None:
@@ -217,7 +225,7 @@ def inspect(
     textured = ~np.isnan(sharp.anisotropy)
     directional = textured & (sharp.anisotropy >= DIRECTIONAL)
     shake = 0.0
-    if textured.sum() >= 20:
+    if textured.sum() >= MIN_FRAME_TILES:
         counts = [int((directional & (sharp.direction == d)).sum()) for d in (0, 45, 90, 135)]
         shake = max(counts) / int(textured.sum())
     inside = _mask(blur.shape, boxes) & textured if boxes else np.zeros(blur.shape, bool)

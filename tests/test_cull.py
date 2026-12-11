@@ -50,6 +50,25 @@ def test_rules_in_order():
     assert (best.decision, best.kind) == ("keep", "expression")
 
 
+@pytest.mark.parametrize("verdict", ["soft", "missed", "motion", "shake"])
+@pytest.mark.parametrize("size", [1, 3])
+def test_borderline_focus_warns_instead_of_suggesting_a_keep(verdict, size):
+    result = {"verdict": verdict, "subject_blur": 1.2, "background_blur": 0.5, "reason": "focus warning"}
+    s = rules.suggest({}, result, {"size": size, "rank": 1}, LOOK, [], {})
+    assert (s.decision, s.kind, s.reason) == ("reject", "technical", result["reason"])
+    assert piles.pile_for(s.decision, s.kind, s.reject_probability, {"technical": "automatic"}) == "your_call"
+
+
+def test_borderline_focus_preserves_other_rejects_and_unknown_focus_is_not_blur():
+    borderline = {**SOFT, "subject_blur": 1.2}
+    twin = {"size": 2, "rank": 2, "gap": 0.2, "duplicate_of": [1]}
+    assert rules.suggest({}, borderline, twin, LOOK, [], {}, {1: (1, 1)}).kind == "duplicates"
+    assert rules.suggest({}, borderline, {"size": 1, "closed_eyes": 1}, LOOK, [], {}).kind == "eyes"
+    for result in ({}, {"verdict": "unknown", "subject_blur": None}):
+        s = rules.suggest({}, result, {}, LOOK, [], {})
+        assert s.decision == "keep" and s.reject_probability > piles.AUTO_KEEP
+
+
 def test_dark_frames():
     single = {"size": 1, "rank": 1, "gap": 0.0}
     failed_flash = {**LOOK, "lum_p50": 0.024, "lum_p99": 0.24}  # a flash frame that came out about 4 EV under
@@ -152,6 +171,51 @@ def folder(tmp_path, monkeypatch):
 
 def pile_of(conn, image_id):
     return conn.execute("SELECT pile, decision, kind FROM suggestions WHERE image_id = ?", (image_id,)).fetchone()
+
+
+def test_soft_frame_with_no_sharp_detail_in_the_stored_map(folder):
+    _cfg, conn, _shoot, _top = folder
+    # The face and eyes have no measurable detail, and there is no usable AF point.
+    result = {
+        "verdict": "soft",
+        "subject": "frame",
+        "subject_blur": 1.554,
+        "face_blur": [None],
+        "af_box": None,
+        "reason": "the sharpest detail is soft",
+    }
+    conn.execute("UPDATE analyses SET result = ? WHERE image_id = 2 AND kind = 'focus'", (json.dumps(result),))
+    actions.set_decision(conn, 2, "keep")
+
+    def sort_with(blur):
+        stored = {"rows": blur.shape[0], "cols": blur.shape[1], "blur": sharpness.encode_map(blur)}
+        conn.execute(
+            "INSERT OR REPLACE INTO analyses (image_id, kind, version, input_hash, result, created_at) "
+            "VALUES (2, 'sharpness', 'v', 'q1:2', ?, 'now')",
+            (json.dumps(stored),),
+        )
+        piles.sort_folder(conn, 1)
+        return tuple(pile_of(conn, 2))
+
+    review = ("your_call", "reject", "technical")
+    piles.sort_folder(conn, 1)
+    assert tuple(pile_of(conn, 2)) == review  # no stored map
+    blur = np.full((30, 40), np.nan)
+    assert sort_with(blur) == review
+    blur.flat[:19] = 1.554
+    assert sort_with(blur) == review  # too little evidence
+    blur.flat[19] = 1.554
+    assert sort_with(blur) == ("auto_reject", "reject", "technical")
+    blur.flat[:136] = 1.554
+    assert sort_with(blur) == ("auto_reject", "reject", "technical")
+    reason = conn.execute("SELECT reason FROM suggestions WHERE image_id = 2").fetchone()[0]
+    assert reason == "no sharp detail in any of 136 measured regions"
+    assert actions.final_calls(conn, 1)[1].final == "keep"  # an explicit decision always wins
+    piles.set_trust(conn, "technical", "suggest")
+    assert sort_with(blur) == review
+    piles.set_trust(conn, "technical", "automatic")
+    blur[0, 0] = focus.SHARP  # even a small sharp patch may be intentional
+    assert sort_with(blur) == review
 
 
 def test_sorting_measures_the_af_point_on_the_stored_blur_map(tmp_path):

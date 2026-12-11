@@ -1,4 +1,4 @@
-"""The rule-based sort (`rules@4`): a suggestion, kind, confidence and reason per photo, from the local checks.
+"""The rule-based sort (`rules@5`): a suggestion, kind, confidence and reason per photo, from the local checks.
 
 In order of precedence:
 
@@ -10,12 +10,14 @@ In order of precedence:
 4. Closed eyes where another frame of the burst has fewer (eyes).
 5. Any other frame of a burst that is not its best (expression and moment).
 6. A face cut by the frame edge (composition), as a suggestion only.
-7. Everything else is a keep: the best frame of a burst (expression) or a good single shot (technical).
+7. Closed eyes in a single shot, then any remaining focus warning (technical, for review).
+8. Everything else is a keep: the best frame of a burst (expression) or a single shot (technical).
 
 The thresholds come from ADR 0008 and are provisional; the personal model learns the owner's own weighting.
 `rules@2` is `rules@1` without its first rule, which kept photos rated in RawTherapee: the app ignores ratings
 (ADR 0010). `rules@3` adds the very dark and dark frames (ADR 0018). `rules@4` leaves a missed focus to the owner
-when the AF point itself is sharp and no face lies near it (ADR 0019).
+when the AF point itself is sharp and no face lies near it (ADR 0019). `rules@5` rejects soft frames without
+any sharp detail and suggests rejecting other focus warnings that would otherwise get a keep (ADR 0032).
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from typing import Any
 
 from ..analysis import exposure, focus
 
-MODEL = "rules@4"
+MODEL = "rules@5"
 
 
 @dataclass
@@ -48,6 +50,7 @@ def _num(value: Any) -> float:
 
 
 VERDICTS = ("sharp", "soft", "missed", "motion", "shake", "unknown")
+BLUR_VERDICTS = ("soft", "motion", "shake")
 
 
 def features(meta: dict, focus_result: dict, burst: dict, look: dict, faces: list[dict], extra: dict) -> dict[str, Any]:
@@ -114,8 +117,11 @@ def suggest(
     dark = exposure.look_verdict(look)
     if dark == "very dark":  # before focus: a frame this dark has too little signal to judge its focus by
         return Suggestion("reject", "technical", 0.9, exposure.reason(look) or dark, f)
-    if blur is not None and verdict in ("soft", "motion", "shake") and blur >= focus.SOFT:
-        return Suggestion("reject", "technical", 0.85, focus_result.get("reason") or verdict, f)
+    if blur is not None and verdict in BLUR_VERDICTS:
+        if blur >= focus.SOFT:
+            return Suggestion("reject", "technical", 0.85, focus_result.get("reason") or verdict, f)
+        if reason := focus_result.get("soft_frame_reason"):
+            return Suggestion("reject", "technical", 0.85, reason, f)
     if (
         verdict == "missed"
         and blur is not None
@@ -156,10 +162,13 @@ def suggest(
         if largest.get("cut_off"):
             return Suggestion("reject", "composition", 0.35, "a face is cut by the frame edge", f)
 
+    if size == 1 and (burst.get("closed_eyes") or 0) > 0:
+        return Suggestion("reject", "eyes", 0.6, "eyes closed", f)
+    # A borderline warning can rule out a keep even on the best frame of a burst. Preserve stronger rejects above.
+    if verdict in BLUR_VERDICTS or verdict == "missed":
+        return Suggestion("reject", "technical", 0.4, focus_result.get("reason") or verdict, f)
     if size > 1:
         return Suggestion("keep", "expression", 0.7, burst.get("reason") or f"best of {size}", f)
-    if (burst.get("closed_eyes") or 0) > 0:
-        return Suggestion("reject", "eyes", 0.6, "eyes closed", f)
     if verdict == "sharp":
         return Suggestion("keep", "technical", 0.8, focus_result.get("reason") or "sharp", f)
     return Suggestion("keep", "technical", 0.4, focus_result.get("reason") or "no clear problem found", f)
