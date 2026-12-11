@@ -157,6 +157,7 @@ export const reviewApi = {
   history: (id: number) => request<RecipeHistory>("GET", `/api/photos/${id}/history`),
   lock: (id: number, key: string, locked: boolean) => request<Edit>("POST", `/api/photos/${id}/lock`, { key, locked }),
   reviewed: (id: number, reviewed: boolean) => request<Edit>("POST", `/api/photos/${id}/reviewed`, { reviewed }),
+  reject: (id: number) => request<{ ok: boolean }>("POST", `/api/photos/${id}/reject`),
   scene: (id: number, groups: string[]) =>
     request<{ changed: number[]; photo: Edit }>("POST", `/api/photos/${id}/scene`, { groups }),
   lookLab: (id: number, look: LookDef | null, round: number) =>

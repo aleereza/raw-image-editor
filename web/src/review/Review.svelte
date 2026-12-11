@@ -45,6 +45,8 @@
   let jobs = $state<Job[]>([]);
   let pending = $state({ ev: 0, warmth: 0, rotate: 0 });
   let busy = $state(false);
+  let rejecting = $state(false);
+  let rejectMessage = $state("");
   let viewEl: HTMLDivElement | undefined = $state();
   let photoEl: HTMLImageElement | undefined = $state();
   let viewW = $state(0);
@@ -196,9 +198,12 @@
   }
 
   async function load() {
-    if (folderId === null) return;
+    const id = folderId;
+    if (id === null) return;
     try {
-      data = await reviewApi.edits(folderId);
+      const edits = await reviewApi.edits(id);
+      if (folderId !== id) return;
+      data = edits;
       document.title = `Review · ${data.folder.name} · Raw Image Editor`;
       if (!data.edits.some((e) => e.id === currentId)) {
         currentId = (data.edits.find(needing) ?? data.edits[0] ?? null)?.id ?? null;
@@ -233,7 +238,7 @@
     select(next.id);
   }
 
-  function select(id: number) {
+  function select(id: number | null) {
     if (id === currentId) return;
     flushNow();
     currentId = id;
@@ -380,6 +385,34 @@
     });
   }
 
+  async function rejectCurrent() {
+    const photo = current;
+    const folder = folderId;
+    if (!photo || busy || rejecting || activeJob) return;
+    if (!window.confirm(`Reject ${photo.name} and move it and any paired camera JPEG and sidecars to the drive's trash?`)) return;
+
+    rejecting = true;
+    rejectMessage = "";
+    try {
+      await flushNow();
+      error = "";
+      await reviewApi.reject(photo.id);
+      if (!data || folderId !== folder) return;
+      const index = shown.findIndex((e) => e.id === photo.id);
+      const neighbor = shown[index + 1] ?? shown[index - 1];
+      data.edits = data.edits.filter((e) => e.id !== photo.id);
+      if (!neighbor) filter = "all";
+      const next = neighbor ?? data.edits[0];
+      select(next?.id ?? null);
+      rejectMessage = `${photo.name} moved to the drive's trash. Restore rejects from the folders page.`;
+      await load();
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      rejecting = false;
+    }
+  }
+
   function startEdit(all: boolean) {
     if (folderId === null) return;
     run(() => reviewApi.edit(folderId!, all), () => (message = "Editing in the background…"));
@@ -427,6 +460,7 @@
   }
 
   function onKey(event: KeyboardEvent) {
+    if (rejecting) return;
     if (lab) {
       if (event.key === "Escape") lab = false;
       return;
@@ -502,6 +536,7 @@
     window.addEventListener("hashchange", () => {
       readHash();
       currentId = null;
+      rejectMessage = "";
       load();
     });
     let wasActive = false;
@@ -535,10 +570,11 @@
     <h1>Review</h1>
     {#if data}
       <span class="folder">{data.folder.name}</span>
-      <button class:on={filter === "review"} onclick={() => (filter = "review")}>Needs a look {needCount}</button>
+      <button class:on={filter === "review"} onclick={() => (filter = "review")} disabled={rejecting}>Needs a look {needCount}</button>
       {#if claudeCount > 0}
         <button
           class:on={filter === "claude"}
+          disabled={rejecting}
           onclick={() => {
             filter = "claude";
             const first = data?.edits.find(claudeEdited);
@@ -547,24 +583,32 @@
           title="Photos adjusted by Claude"
         >Claude {claudeCount}</button>
       {/if}
-      <button class:on={filter === "all"} onclick={() => (filter = "all")}>All {data.edits.length}</button>
+      <button class:on={filter === "all"} onclick={() => (filter = "all")} disabled={rejecting}>All {data.edits.length}</button>
       <span class="grow"></span>
       {#if data.no_override_share !== null}
         <span class="muted" title="Edited photos you have not changed (the Phase 2 exit metric)">
           untouched {Math.round(data.no_override_share * 100)} %
         </span>
       {/if}
-      <button onclick={() => startEdit(false)} disabled={busy || !!activeJob} title="Run the edit agents on the kept photos again; your changes stay">
+      <button onclick={() => startEdit(false)} disabled={busy || rejecting || !!activeJob} title="Run the edit agents on the kept photos again; your changes stay">
         Edit again
       </button>
       <button
         onclick={startClaudeEdit}
-        disabled={busy || !!activeJob || !data.edits.length || !(data.claude_enabled ?? true) || !(data.folder.claude ?? true)}
+        disabled={busy || rejecting || !!activeJob || !data.edits.length || !(data.claude_enabled ?? true) || !(data.folder.claude ?? true)}
         title="Ask Claude to inspect before/after renders and refine edits within bounds (manual trigger)"
       >
         {data.claude_runs?.edit?.state === "paused" ? "Resume Claude polish" : "Claude polish"}
       </button>
-      <button class="primary" onclick={startExport} disabled={busy || !!activeJob || !data.edits.length} title="Write full-size JPEGs into jpg/">
+      {#if current}
+        <button
+          class="reject-photo"
+          onclick={rejectCurrent}
+          disabled={busy || rejecting || !!activeJob}
+          title="Reject the selected photo and move it to the drive's trash"
+        >{rejecting ? "Moving…" : "Reject photo…"}</button>
+      {/if}
+      <button class="primary" onclick={startExport} disabled={busy || rejecting || !!activeJob || !data.edits.length} title="Write full-size JPEGs into jpg/">
         Export {data.exports.count ? `(${data.exports.count} done)` : ""}
       </button>
       <a class="nav-link" href="/taste.html" title={tasteTitle(status)}>
@@ -583,21 +627,26 @@
       {/if}
     </div>
   {/if}
-  {#if error}<div class="error">{error}</div>{/if}
+  {#if error}<div class="error" role="alert">{error}</div>{/if}
+  {#if rejectMessage}<div class="feedback" role="status">{rejectMessage}</div>{/if}
 
   {#if folderId === null}
     <p class="empty">Open a folder from the <a href="/">folders page</a> and choose Review.</p>
   {:else if data && !data.edits.length}
     <div class="empty">
-      <p>No edits in this folder yet.</p>
-      <button class="primary" onclick={() => startEdit(false)} disabled={busy || !!activeJob}>Edit the kept photos</button>
-      <button onclick={() => startEdit(true)} disabled={busy || !!activeJob}>Edit every photo</button>
+      {#if rejectMessage}
+        <p>No photos left to review.</p>
+      {:else}
+        <p>No edits in this folder yet.</p>
+        <button class="primary" onclick={() => startEdit(false)} disabled={busy || rejecting || !!activeJob}>Edit the kept photos</button>
+        <button onclick={() => startEdit(true)} disabled={busy || rejecting || !!activeJob}>Edit every photo</button>
+      {/if}
     </div>
   {:else if data}
     <div class="body" class:no-panel={!panel || !current}>
       <nav class="strip">
         {#each shown as e (e.id)}
-          <button class="tile" class:current={e.id === currentId} onclick={() => select(e.id)} title={e.reasons.join("\n")}>
+          <button class="tile" class:current={e.id === currentId} onclick={() => select(e.id)} disabled={rejecting} title={e.reasons.join("\n")}>
             <img src={reviewUrls.thumb(e)} alt={e.name} loading="lazy" />
             <span class="name">{e.name}</span>
             <span class="tile-badges">
@@ -655,7 +704,7 @@
             edit={current}
             {tab}
             scene={current.scene !== null ? sceneNumbers.get(current.scene) : undefined}
-            {busy}
+            busy={busy || rejecting}
             {zoom}
             {message}
             {act}
@@ -695,8 +744,10 @@
   .folder { color: var(--muted); margin-right: 8px; }
   .grow { flex: 1; }
   button.on { border-color: var(--accent); background: rgba(106, 162, 255, 0.15); }
+  .reject-photo { color: var(--reject); }
   .job { flex: none; padding: 4px 12px; background: var(--panel); color: var(--muted); }
   .error { flex: none; padding: 6px 12px; color: var(--reject); }
+  .feedback { flex: none; padding: 6px 12px; color: var(--muted); }
   .empty { padding: 40px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 180px minmax(0, 1fr) 320px; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
   .body.no-panel { grid-template-columns: 180px minmax(0, 1fr); }

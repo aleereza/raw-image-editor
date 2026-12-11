@@ -1,11 +1,11 @@
 """The owner's culling actions: decisions, burst picks and whole-burst decisions, Done culling, restore, and what
 they teach.
 
-Every action is written to `decision_log` with the pile and suggestion the photo had at that moment. Until Done
-culling, a reject is only a flag. Done culling then moves each rejected photo's files (the raw, its paired camera
-JPEG and their RawTherapee sidecars) to the drive's trash through `rie.fileops`, records where each file went,
-writes one `cull_outcomes` row per photo (the training data), and retrains the personal model. Open photos (no
-decision by the owner, and no automatic pile) are kept.
+Every action is written to `decision_log` with the pile and suggestion the photo had at that moment. A culling
+reject is a flag until Done culling, while a confirmed rejection in Review moves the photo at once. Both move
+the photo, its paired camera JPEG and their RawTherapee sidecars through `rie.fileops` and record the trash entries.
+Done culling writes one `cull_outcomes` row per photo (the training data) and retrains the personal model.
+Open photos (no decision by the owner, and no automatic pile) are kept.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ class CullError(RuntimeError):
 
 
 def _photo(conn: sqlite3.Connection, image_id: int) -> sqlite3.Row:
-    row = conn.execute("SELECT id, folder_id, name, state FROM images WHERE id = ?", (image_id,)).fetchone()
+    row = conn.execute("SELECT id, folder_id, name, jpeg_name, state FROM images WHERE id = ?", (image_id,)).fetchone()
     if row is None:
         raise CullError(f"no photo {image_id}")
     return row
@@ -221,10 +221,11 @@ def final_calls(conn: sqlite3.Connection, folder_id: int) -> list[FinalCall]:
 
 
 def _files_of(folder: Path, image: sqlite3.Row) -> list[Path]:
-    """The photo's files that exist: the raw (or JPEG), its paired JPEG, and their RawTherapee sidecars."""
-    names = [image["name"], f"{image['name']}.pp3"]
+    """The photo's files that exist, with the main raw or JPEG last."""
+    names = [f"{image['name']}.pp3"]
     if image["jpeg_name"]:
         names += [image["jpeg_name"], f"{image['jpeg_name']}.pp3"]
+    names.append(image["name"])
     return [folder / n for n in names if (folder / n).is_file()]
 
 
@@ -282,8 +283,11 @@ def _folder_path(conn: sqlite3.Connection, cfg: Config, folder_id: int) -> Path:
         raise CullError(f"no folder {folder_id}")
     location = locations.Location(row["drive_uuid"], row["path"])
     if not locations.available(location, cfg):
-        raise CullError("the photo drive is not connected; Done culling waits for it")
-    return locations.resolve(location, cfg)
+        raise CullError("the photo drive is not connected")
+    try:
+        return locations.resolve(location, cfg)
+    except locations.DriveUnavailable as exc:
+        raise CullError(str(exc)) from exc
 
 
 def topdir_for(conn: sqlite3.Connection, cfg: Config, folder_id: int, folder: Path) -> Path | None:
@@ -307,35 +311,30 @@ class DoneResult:
     training: model_mod.TrainResult | None = None
 
 
-def done_culling(conn: sqlite3.Connection, cfg: Config, folder_id: int, *, train: bool = True) -> DoneResult:
-    """Move the folder's rejects to the drive's trash, record every final call, and retrain the personal model."""
-    folder = _folder_path(conn, cfg, folder_id)
-    topdir = topdir_for(conn, cfg, folder_id, folder)
-    drive_uuid = conn.execute("SELECT drive_uuid FROM folders WHERE id = ?", (folder_id,)).fetchone()[0]
-    calls = final_calls(conn, folder_id)
-    result = DoneResult()
-    now = catalog.now()
-    for call in calls:
-        if call.final != "reject":
-            result.kept += 1
-            continue
-        image = conn.execute("SELECT id, name, jpeg_name FROM images WHERE id = ?", (call.image_id,)).fetchone()
-        moved = 0
-        for path in _files_of(folder, image):
-            try:
-                trashed = fileops.trash(path, topdir=topdir)
-            except (OSError, fileops.FileOpsError) as exc:
-                result.errors.append(f"{path.name}: {exc}")
-                continue
-            moved += 1
-            result.files += 1
-            result.bytes += trashed.size
+def _trash_photo(
+    conn: sqlite3.Connection,
+    image: sqlite3.Row,
+    folder: Path,
+    topdir: Path | None,
+    drive_uuid: str,
+    now: str,
+    result: DoneResult,
+) -> None:
+    """Move and record the companions first, so a failed move leaves the photo available for retry."""
+    original = folder / image["name"]
+    path = original
+    try:
+        paths = _files_of(folder, image)
+        if original not in paths:
+            raise CullError("the photo file is missing")
+        for path in paths:
+            trashed = fileops.trash(path, topdir=topdir)
             conn.execute(
                 "INSERT INTO trash_entries (folder_id, image_id, drive_uuid, topdir, original, trashed, info, size, "
                 "trashed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    folder_id,
-                    call.image_id,
+                    image["folder_id"],
+                    image["id"],
                     drive_uuid,
                     str(trashed.topdir),
                     os.path.relpath(trashed.original, trashed.topdir),
@@ -345,9 +344,58 @@ def done_culling(conn: sqlite3.Connection, cfg: Config, folder_id: int, *, train
                     now,
                 ),
             )
-        if moved:
-            conn.execute("UPDATE images SET state = 'trashed' WHERE id = ?", (call.image_id,))
-            result.trashed += 1
+            result.files += 1
+            result.bytes += trashed.size
+    except (OSError, fileops.FileOpsError, CullError) as exc:
+        result.errors.append(f"{path.name}: {exc}")
+        return
+    conn.execute("UPDATE images SET state = 'trashed' WHERE id = ?", (image["id"],))
+    result.trashed += 1
+
+
+def reject_in_review(conn: sqlite3.Connection, cfg: Config, image_id: int) -> None:
+    """Reject and trash one edited photo, without finalizing the rest of the folder."""
+    result = DoneResult()
+    with catalog.transaction(conn):
+        image = _photo(conn, image_id)
+        if conn.execute("SELECT 1 FROM edits WHERE image_id = ?", (image_id,)).fetchone() is None:
+            raise CullError(f"photo {image_id} has not been edited")
+        if image["state"] == "trashed":
+            return
+        if image["state"] != "present":
+            raise CullError(f"{image['name']} is no longer in the folder")
+        folder_id = image["folder_id"]
+        folder = _folder_path(conn, cfg, folder_id)
+        topdir = topdir_for(conn, cfg, folder_id, folder)
+        drive_uuid = conn.execute("SELECT drive_uuid FROM folders WHERE id = ?", (folder_id,)).fetchone()[0]
+        now = catalog.now()
+        _trash_photo(conn, image, folder, topdir, drive_uuid, now, result)
+        if result.trashed:
+            _store(conn, image_id, "reject", now)
+            _log(conn, image, "review_reject", "reject", None)
+            conn.execute(
+                "UPDATE cull_outcomes SET final = 'reject', decided_by = 'owner', picked = 0 "
+                "WHERE folder_id = ? AND image_id = ?",
+                (folder_id, image_id),
+            )
+    if result.errors:
+        raise CullError(result.errors[0])
+
+
+def done_culling(conn: sqlite3.Connection, cfg: Config, folder_id: int, *, train: bool = True) -> DoneResult:
+    """Move the folder's rejects to the drive's trash, record every final call, and retrain the personal model."""
+    folder = _folder_path(conn, cfg, folder_id)
+    topdir = topdir_for(conn, cfg, folder_id, folder)
+    drive_uuid = conn.execute("SELECT drive_uuid FROM folders WHERE id = ?", (folder_id,)).fetchone()[0]
+    calls = final_calls(conn, folder_id)
+    result = DoneResult()
+    now = catalog.now()
+    for call in calls:
+        if call.final == "reject":
+            with catalog.transaction(conn):
+                _trash_photo(conn, _photo(conn, call.image_id), folder, topdir, drive_uuid, now, result)
+        else:
+            result.kept += 1
     with catalog.transaction(conn):
         conn.execute("DELETE FROM cull_outcomes WHERE folder_id = ?", (folder_id,))
         picked = {
@@ -465,7 +513,7 @@ def metrics(conn: sqlite3.Connection, folder_id: int) -> FolderMetrics:
         r[0]
         for r in conn.execute(
             "SELECT at FROM decision_log WHERE folder_id = ? "
-            "AND (reason IS NULL OR reason != 'rawtherapee') ORDER BY id",
+            "AND action != 'review_reject' AND (reason IS NULL OR reason != 'rawtherapee') ORDER BY id",
             (folder_id,),
         )
     ]

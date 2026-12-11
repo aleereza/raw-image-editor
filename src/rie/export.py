@@ -85,7 +85,9 @@ def export_folder(
     edited = {
         r[0]
         for r in conn.execute(
-            "SELECT e.image_id FROM edits e JOIN images i ON i.id = e.image_id WHERE i.folder_id = ?", (folder_id,)
+            "SELECT e.image_id FROM edits e JOIN images i ON i.id = e.image_id "
+            "WHERE i.folder_id = ? AND i.state = 'present'",
+            (folder_id,),
         )
     }
     ids = [i for i in (image_ids if image_ids is not None else sorted(kept)) if i in edited]

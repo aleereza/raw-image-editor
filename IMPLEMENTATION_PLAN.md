@@ -254,6 +254,7 @@ flowchart TD
   Q --> CE["Claude editing pass"]
   CE -.->|"changes re-rendered"| P
   CE --> R{"you review exceptions"}
+  R -->|"confirmed review rejects"| T
   R --> S["export: full-size JPEG to jpg/"]
 ```
 
@@ -548,6 +549,7 @@ Claude runs through **Claude Code on your existing account**, with no API key an
    - a **Done culling** button. It shows how many rejects there are and how much space they take, moves them (with paired camera JPEGs) to the drive's trash, and starts editing everything you kept.
 3. **Burst compare:** 2–6 frames side by side, plus **face strips** with one row per person and one column per frame. Each strip is a 100% crop with eyes, smile and sharpness badges, so finding the frame where everyone looks right takes one glance. Claude's suggested frame is marked. Picking a frame rejects the others and moves an earlier keep; Shift keeps more than one.
 4. **Review:** everything you kept, with a "needs a look" filter and before/after. Beside the photo, a panel has a tab for each recipe group (white balance, exposure, tone, colour, straighten, lens, noise) with its values, the agent's reason and confidence, e.g. "WB 5450 K · 82% · gray-edge and skin agree", and Claude's change (ADR 0023). From there you can nudge, reset to as-shot, lock, apply to the burst or scene, or open the photo in RawTherapee. Under the tabs, the recipe's history lists every version with who made it and what it changed, and goes back to any of them (ADR 0024).
+   - **Reject photo** confirms a single photo by name, then records your rejection and moves its original, paired camera JPEG and sidecars to the drive's trash (ADR 0036). The folders page can restore it.
 5. **Export:** one button that writes full-size JPEGs of everything you kept into `jpg/` inside the folder, with metadata (artist/copyright) and progress.
 6. **Taste:** what the app has learned and is ready to change once you agree (ADR 0028), your taste notes (editable), Claude's proposed changes to approve, the trust-dial switches, and how well the app agreed with you, folder by folder.
 7. **Look lab:** side-by-side variations to pick from, your saved looks, and which look goes with which scene (§4.12).

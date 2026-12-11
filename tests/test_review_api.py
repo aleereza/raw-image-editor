@@ -5,10 +5,13 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from rie import catalog, config, review
+from rie import catalog, config, fileops, review
 from rie.api.app import create_app
 from rie.assistant import edits as claude_edits
+from rie.cull import actions
 from rie.engine.recipe import SCHEMA
+from rie.export import ExportError, export_folder
+from tests import guard
 
 
 @pytest.fixture
@@ -60,6 +63,77 @@ def test_the_folders_edits(env):
     assert data["edits"][0]["has_after"] is False  # the path is gone
     assert data["looks"][0]["id"] == "neutral@1"
     assert data["no_override_share"] == 1.0
+
+
+def test_review_reject_moves_only_the_selected_photo_and_can_be_restored(env, tmp_path, monkeypatch):
+    cfg, conn, client, folder, (photo, other) = env
+    shoot = tmp_path / "shoot"
+    trash = fileops.volume_trash(tmp_path)
+    monkeypatch.setattr(actions, "topdir_for", lambda *_: trash.topdir)
+    names = ("DSC_0000.NEF", "DSC_0000.JPG", "DSC_0000.NEF.pp3", "DSC_0000.JPG.pp3")
+    for name in (*names, "DSC_0001.NEF"):
+        path = shoot / name
+        path.write_bytes(name.encode())
+        path.chmod(0o444)
+    conn.execute("UPDATE images SET jpeg_name = ? WHERE id = ?", (names[1], photo))
+    actions.set_decision(conn, photo, "keep")
+    actions.done_culling(conn, cfg, folder, train=False)
+    review.nudge(conn, photo, "ev", 1)
+
+    with guard.watch(shoot, trash.path) as seen:
+        response = client.post(f"/api/photos/{photo}/reject")
+        assert response.status_code == 200, response.text
+        assert client.post(f"/api/photos/{photo}/reject").status_code == 200
+    assert seen.violations() == []
+    assert list(shoot.iterdir()) == [shoot / "DSC_0001.NEF"]
+    assert {path.name: path.read_bytes() for path in trash.files.iterdir()} == {name: name.encode() for name in names}
+    assert len(list(trash.info.iterdir())) == len(names)
+    assert dict(conn.execute("SELECT id, state FROM images")) == {photo: "trashed", other: "present"}
+    decision = conn.execute("SELECT decision, decided_by FROM decisions WHERE image_id = ?", (photo,)).fetchone()
+    assert tuple(decision) == ("reject", "owner")
+    assert dict(conn.execute("SELECT image_id, final FROM cull_outcomes")) == {photo: "reject", other: "keep"}
+    assert conn.execute("SELECT COUNT(*) FROM decision_log WHERE action = 'review_reject'").fetchone()[0] == 1
+    data = client.get(f"/api/folders/{folder}/edits").json()
+    assert [e["id"] for e in data["edits"]] == [other]
+    assert data["no_override_share"] == 1.0
+    with pytest.raises(ExportError, match="nothing to export"):
+        export_folder(conn, cfg, folder, image_ids=[photo])
+
+    assert client.post(f"/api/photos/{photo}/restore").json() == {"restored": len(names)}
+    assert all((shoot / name).read_bytes() == name.encode() for name in names)
+    edits = client.get(f"/api/folders/{folder}/edits").json()["edits"]
+    assert [e["id"] for e in edits] == [photo, other]
+    assert edits[0]["params"]["exposure"]["ev"] == pytest.approx(0.55)
+
+
+def test_review_reject_can_retry_after_a_partial_move(env, tmp_path, monkeypatch):
+    _cfg, conn, client, folder, (photo, other) = env
+    shoot = tmp_path / "shoot"
+    raw = shoot / "DSC_0000.NEF"
+    sidecar = shoot / "DSC_0000.NEF.pp3"
+    raw.write_bytes(b"raw")
+    sidecar.write_text("[General]\nRank=0\n")
+    monkeypatch.setattr(actions, "topdir_for", lambda *_: tmp_path)
+    real_trash = fileops.trash
+
+    def trash(path, *, topdir=None):
+        if path == raw:
+            raise PermissionError("drive is read-only")
+        return real_trash(path, topdir=topdir)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fileops, "trash", trash)
+        response = client.post(f"/api/photos/{photo}/reject")
+    assert response.status_code == 409
+    assert "drive is read-only" in response.json()["detail"]
+    assert raw.exists() and not sidecar.exists()
+    assert conn.execute("SELECT COUNT(*) FROM trash_entries").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] == 0
+    assert [e["id"] for e in client.get(f"/api/folders/{folder}/edits").json()["edits"]] == [photo, other]
+
+    assert client.post(f"/api/photos/{photo}/reject").status_code == 200
+    assert not raw.exists()
+    assert conn.execute("SELECT COUNT(*) FROM trash_entries").fetchone()[0] == 2
 
 
 def test_the_edits_carry_the_noise_agents_facts_and_the_base_profile(env):

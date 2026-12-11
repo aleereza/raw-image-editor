@@ -14,6 +14,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Iterator
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +33,7 @@ from ..cull import actions, piles
 from ..cull import model as model_mod
 from ..scan import previews
 from .claude_api import add_claude_routes, latest_folder_runs
-from .jobs import JobRunner
+from .jobs import FolderBusy, JobRunner
 from .learning_api import add_learning_routes, learn
 from .review_api import add_review_routes
 
@@ -137,6 +138,7 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
     full_cache = FullCache()
     space_cache: dict[str, Any] = {"at": 0.0, "value": None}
     findings = safety.trash_autoempty_findings()
+    cull_changes = threading.Lock()
 
     def db() -> Iterator[sqlite3.Connection]:
         conn = catalog.connect(cfg.catalog_path, migrate=False, any_thread=True)
@@ -599,7 +601,8 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
     @app.post("/api/folders/{folder_id}/done")
     def done(folder_id: int, conn: sqlite3.Connection = Depends(db)) -> dict[str, Any]:
         try:
-            result = actions.done_culling(conn, cfg, folder_id)
+            with cull_changes:
+                result = actions.done_culling(conn, cfg, folder_id)
         except actions.CullError as exc:
             raise fail(exc) from exc
         space_cache["at"] = 0.0
@@ -618,16 +621,30 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
     @app.post("/api/folders/{folder_id}/restore")
     def restore_folder(folder_id: int, conn: sqlite3.Connection = Depends(db)) -> dict[str, Any]:
         try:
-            count = actions.restore(conn, cfg, folder_id=folder_id)
+            with cull_changes:
+                count = actions.restore(conn, cfg, folder_id=folder_id)
         except actions.CullError as exc:
             raise fail(exc) from exc
         space_cache["at"] = 0.0
         return {"restored": count}
 
+    @app.post("/api/photos/{image_id}/reject")
+    def reject_edited_photo(image_id: int, conn: sqlite3.Connection = Depends(db)) -> dict[str, bool]:
+        row = photo_row(conn, image_id)
+        try:
+            with cull_changes, runner.idle_folder(row["folder_id"]) if runner else nullcontext():
+                actions.reject_in_review(conn, cfg, image_id)
+        except (actions.CullError, FolderBusy) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        finally:
+            space_cache["at"] = 0.0
+        return {"ok": True}
+
     @app.post("/api/photos/{image_id}/restore")
     def restore_photo(image_id: int, conn: sqlite3.Connection = Depends(db)) -> dict[str, Any]:
         try:
-            count = actions.restore(conn, cfg, image_id=image_id)
+            with cull_changes:
+                count = actions.restore(conn, cfg, image_id=image_id)
         except actions.CullError as exc:
             raise fail(exc) from exc
         space_cache["at"] = 0.0

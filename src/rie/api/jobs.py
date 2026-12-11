@@ -14,7 +14,8 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,10 @@ from typing import Any
 from .. import catalog
 from ..config import Config
 from ..pipeline import open_folder
+
+
+class FolderBusy(RuntimeError):
+    """A background job has access to the folder."""
 
 
 @dataclass
@@ -48,6 +53,7 @@ class JobRunner:
         self.jobs: dict[int, Job] = {}
         self.version = 0  # bumps on every change, for the event stream
         self._lock = threading.Lock()
+        self._submission_lock = threading.Lock()
         self._queue: queue.Queue[int] = queue.Queue()
         # Other jobs (Phase 2: edit, export, re-render): a function of the job's connection and a progress callback,
         # returning the message to show when it is done.
@@ -77,7 +83,7 @@ class JobRunner:
             job = Job(id=int(cur.lastrowid or 0), kind="open", path=str(path))
         finally:
             conn.close()
-        with self._lock:
+        with self._submission_lock, self._lock:
             self.jobs[job.id] = job
             self.version += 1
         self._queue.put(job.id)
@@ -100,7 +106,7 @@ class JobRunner:
             job = Job(id=int(cur.lastrowid or 0), kind=kind, path=label, folder_id=folder_id)
         finally:
             conn.close()
-        with self._lock:
+        with self._submission_lock, self._lock:
             self.jobs[job.id] = job
             self._tasks[job.id] = task
             self.version += 1
@@ -110,6 +116,15 @@ class JobRunner:
     def snapshot(self) -> tuple[int, list[dict[str, Any]]]:
         with self._lock:
             return self.version, [j.to_json() for j in sorted(self.jobs.values(), key=lambda j: j.id)]
+
+    @contextmanager
+    def idle_folder(self, folder_id: int) -> Iterator[None]:
+        """Keep new jobs from starting while a short synchronous operation changes the folder."""
+        with self._submission_lock:
+            _, jobs = self.snapshot()
+            if any(j["state"] in ("queued", "running") and j["folder_id"] in (None, folder_id) for j in jobs):
+                raise FolderBusy("wait for the background job to finish before rejecting a photo")
+            yield
 
     def _run(self) -> None:
         while True:

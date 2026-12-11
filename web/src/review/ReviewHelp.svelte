@@ -49,6 +49,8 @@
         <dd>The share of edited photos you haven't had to change — tracks how well the agents are doing (target: 70 % or more).</dd>
         <dt>Edit again</dt>
         <dd>Re-runs the edit agents on the kept photos while keeping everything you changed or locked.</dd>
+        <dt>Reject photo</dt>
+        <dd>Moves the selected photo, any paired camera JPEG and their sidecars to the drive's trash after you confirm. Use <b>Restore rejects</b> on the folders page to bring it back.</dd>
         <dt>Export</dt>
         <dd>Renders full-size JPEGs into <code>jpg/</code> inside the shoot folder (with EXIF copied from the NEF) and writes the managed <code>.pp3</code> sidecars.</dd>
       </dl>
