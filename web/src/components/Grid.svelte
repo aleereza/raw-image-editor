@@ -44,7 +44,6 @@
             class="tile"
             class:active={p.id === ui.currentId}
             class:burst
-            class:rejected={tile.mark.verdict === "reject"}
             data-tile={tile.key}
             data-photo={p.id}
             style:width="{size}px"
@@ -84,7 +83,6 @@
   }
   .tile img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; border-radius: 4px; }
   .tile.active { border-color: var(--accent); }
-  .tile.rejected img { opacity: 0.4; }
   /* A burst: the edges of two more photos behind it. */
   .tile.burst::before, .tile.burst::after {
     content: ""; position: absolute; border: 1px solid #5a5a66; border-bottom: none; border-radius: 6px 6px 0 0;

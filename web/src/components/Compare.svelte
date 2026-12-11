@@ -87,7 +87,6 @@
       <button
         class="frame"
         class:active={frame.id === photo.id}
-        class:rejected={mark.verdict === "reject"}
         onclick={(event) => click(event, frame)}
         ondblclick={() => armed === frame.id && onopen(frame)}
       >
@@ -161,7 +160,6 @@
   .strip { margin-top: 8px; row-gap: 4px; }
   .frame { display: flex; flex-direction: column; padding: 0; background: #000; border: 2px solid transparent; border-radius: 6px; overflow: hidden; text-align: left; }
   .frame.active, .cell.active { border-color: var(--accent); }
-  .frame.rejected img { opacity: 0.45; }
   .shot { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 3 / 2; min-height: 0; }
   .compare:has(.strips) .shot { max-height: 43vh; }
   .shot img { max-width: 100%; max-height: 100%; }
@@ -177,7 +175,6 @@
   .face-badges { padding: 4px; display: flex; justify-content: center; gap: 3px; flex-wrap: wrap; }
   .others { margin-top: 10px; }
   .others summary { cursor: pointer; font-size: 12px; }
-  .others .strip { opacity: 0.75; }
   .hint { margin-top: 10px; }
   .claude-banner { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; margin-bottom: 8px; border: 1px solid var(--accent); border-radius: 6px; background: var(--panel); font-size: 13px; }
   .badge.claude { background: var(--accent); color: #061326; font-weight: 600; }

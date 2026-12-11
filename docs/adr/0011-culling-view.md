@@ -30,7 +30,7 @@ Every photo carries one mark at the top left, saying what Done culling will do w
 | outlined ✓ or ✗ | the app keeps or rejects it on its own; Done culling does that unless the owner changes it | no owner decision; pile Auto-keep or Auto-reject |
 | empty ring | open: nobody has decided; Done culling keeps it | no owner decision; pile Your call, or not sorted yet |
 
-Rejected photos are dimmed, whoever rejected them. The mark replaces the decision badge; the analysis badges (focus verdict, eyes, clipping, best) stay. Burst compare shows the mark on every frame, and the bottom bar says it in words ("kept by you", "rejected by the app", "to decide"). For a frame of a burst, the bottom bar's second line gives every frame's mark ("#2 kept by you; #1 rejected by the app; #3, #4 rejected by you").
+All photos display at full opacity regardless of the mark (ADR 0031). The mark replaces the decision badge; the analysis badges (focus verdict, eyes, clipping, best) stay. Burst compare shows the mark on every frame, and the bottom bar says it in words ("kept by you", "rejected by the app", "to decide"). For a frame of a burst, the bottom bar's second line gives every frame's mark ("#2 kept by you; #1 rejected by the app; #3, #4 rejected by you").
 
 ### Bursts
 

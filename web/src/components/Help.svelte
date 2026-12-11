@@ -48,7 +48,7 @@
           <tr><td><Mark mark={{ verdict: "open", by: null }} /></td><td>to decide: nobody has decided yet; Done culling keeps it</td></tr>
         </tbody>
       </table>
-      <p class="muted">Rejected photos are dimmed, whoever rejected them. <kbd>U</kbd> clears your decision: the photo goes back to the app's mark, or to open.</p>
+      <p class="muted">Press <kbd>U</kbd> to clear your decision and restore the app's mark or the empty ring.</p>
 
       <h3>What the app decides on its own</h3>
       <dl>
@@ -66,7 +66,6 @@
       <table>
         <tbody>
           <tr><td><span class="frame selected"></span></td><td>the selected photo</td></tr>
-          <tr><td><span class="frame dimmed"></span></td><td>rejected, by you or by the app</td></tr>
           <tr>
             <td><span class="frame stack"><span class="dots"><i class="keep you"></i><i class="reject app"></i><i class="reject you"></i></span></span></td>
             <td>a burst: the edges of more photos behind it, and one dot per frame in shooting order with its mark, followed by the counts ("1 keep · 2 reject"); bursts of more than 8 frames show the counts only</td>
@@ -149,7 +148,6 @@
   b.reject { color: var(--reject); }
   .frame { display: inline-block; position: relative; width: 26px; height: 18px; border-radius: 4px; background: #555; vertical-align: middle; }
   .frame.selected { border: 2px solid var(--accent); }
-  .frame.dimmed { opacity: 0.4; }
   .frame.stack { width: 44px; height: 26px; margin-top: 8px; }
   .frame.stack::before, .frame.stack::after {
     content: ""; position: absolute; border: 1px solid #77778a; border-bottom: none; border-radius: 4px 4px 0 0;
