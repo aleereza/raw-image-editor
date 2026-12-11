@@ -91,7 +91,7 @@
   }
 
   // Selects a photo. In the loupe and compare, a move onto another tile shows it as the walk does; within a tile the
-  // view stays, so a burst's frames opened in the loupe (C, M or Z in compare) go on in the loupe. The grid stays.
+  // view stays, so a burst's frames opened in the loupe (C or Z in compare) go on in the loupe. The grid stays.
   function moveTo(id: number | null) {
     if (id === null) return;
     const tile = tileOf(id);
@@ -349,7 +349,7 @@
     },
     focusMap: () => {
       if (!current) return;
-      if (ui.mode === "loupe") ui.heat = !ui.heat;
+      if (ui.mode !== "grid") ui.heat = !ui.heat;
       else {
         ui.mode = "loupe";
         ui.heat = true;

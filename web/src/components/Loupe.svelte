@@ -4,11 +4,11 @@
   import { load, stopTiming } from "../lib/images";
   import { analysisFor, ui } from "../lib/state.svelte";
   import { blurColour } from "../lib/focus";
+  import FocusMap from "./FocusMap.svelte";
 
   let { photo, items }: { photo: Photo; items: Photo[] } = $props();
 
   let stage: HTMLDivElement | undefined = $state();
-  let canvas: HTMLCanvasElement | undefined = $state();
   let width = $state(0);
   let height = $state(0);
   let analysis = $state<Analysis | null>(null);
@@ -161,59 +161,6 @@
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
   });
-
-  // The displayed image's rectangle when fitted, for the heatmap.
-  const fit = $derived.by(() => {
-    if (!shown || shown.zoomed || !shown.w || !width || !height) return null;
-    const scale = Math.min(width / shown.w, height / shown.h, 1); // as object-fit: contain, never enlarged
-    const w = shown.w * scale;
-    const h = shown.h * scale;
-    return { x: (width - w) / 2, y: (height - h) / 2, w, h };
-  });
-
-  $effect(() => {
-    if (!canvas || !fit) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(fit.w * dpr);
-    canvas.height = Math.round(fit.h * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, fit.w, fit.h);
-    if (!ui.heat || !analysis || shown?.id !== photoId) return;
-    const heat = analysis.heat;
-    if (heat) {
-      const cw = fit.w / heat.cols;
-      const ch = fit.h / heat.rows;
-      for (let r = 0; r < heat.rows; r += 1) {
-        for (let c = 0; c < heat.cols; c += 1) {
-          const value = heat.blur[r * heat.cols + c];
-          if (value === null) continue;
-          ctx.fillStyle = blurColour(value);
-          ctx.fillRect(c * cw, r * ch, Math.ceil(cw), Math.ceil(ch));
-        }
-      }
-    }
-    ctx.lineWidth = 1.5;
-    for (const face of analysis.faces) {
-      const [x, y, w, h] = face.box;
-      ctx.strokeStyle = face.blink !== null && face.blink > 0.5 ? "#e3b341" : "#6aa2ff";
-      ctx.strokeRect(x * fit.w, y * fit.h, w * fit.w, h * fit.h);
-      for (const [ex, ey] of face.eyes) {
-        ctx.beginPath();
-        ctx.arc(ex * fit.w, ey * fit.h, 2.5, 0, Math.PI * 2);
-        ctx.fillStyle = "#ff5cf0";
-        ctx.fill();
-      }
-    }
-    const af = analysis.focus.af_box;
-    if (af) {
-      ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = "#ffffff";
-      ctx.strokeRect(af[0] * fit.w, af[1] * fit.h, af[2] * fit.w, af[3] * fit.h);
-      ctx.setLineDash([]);
-    }
-  });
 </script>
 
 <div
@@ -229,8 +176,8 @@
   onpointercancel={up}
   role="presentation"
 >
-  {#if fit && !ui.zoom}
-    <canvas bind:this={canvas} style:left="{fit.x}px" style:top="{fit.y}px" style:width="{fit.w}px" style:height="{fit.h}px"></canvas>
+  {#if ui.heat && !ui.zoom && shown?.id === photoId && !shown.zoomed && analysis}
+    <FocusMap image={shown.img} {analysis} />
   {/if}
   {#if loading}<div class="loading muted">{ui.zoom ? "loading the full-size JPEG…" : "loading…"}</div>{/if}
   {#if ui.heat && !ui.zoom}
@@ -248,7 +195,6 @@
   .stage.zoom.dragging { cursor: grabbing; }
   .stage :global(img.fit) { max-width: 100%; max-height: 100%; object-fit: contain; display: block; user-select: none; }
   .stage :global(img.zoomed) { position: absolute; left: 0; top: 0; max-width: none; max-height: none; user-select: none; }
-  canvas { position: absolute; pointer-events: none; }
   .loading { position: absolute; top: 12px; left: 12px; }
   .legend { position: absolute; bottom: 10px; left: 10px; background: #000b; padding: 4px 8px; border-radius: 4px; font-size: 12px; display: flex; gap: 4px; align-items: center; }
   .legend span[style] { width: 18px; height: 10px; display: inline-block; }

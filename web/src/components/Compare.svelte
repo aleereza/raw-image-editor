@@ -1,12 +1,25 @@
 <script lang="ts">
   import { urls, type Analysis, type Face, type Photo } from "../lib/api";
   import { analysisFor, burstOf, markOf, markText, ui } from "../lib/state.svelte";
+  import FocusMap from "./FocusMap.svelte";
   import Mark from "./Mark.svelte";
 
   let { photo, onselect, onopen }: { photo: Photo; onselect: (id: number) => void; onopen: (p: Photo) => void } = $props();
 
   const frames = $derived(burstOf(photo, ui.photos));
-  let analyses = $state<Record<number, Analysis>>({});
+  let analyses = $state.raw<Record<number, Analysis>>({});
+  let shots = $state<Record<number, HTMLImageElement>>({});
+  let compare: HTMLDivElement;
+
+  // Keep long bursts in one row. Follow keyboard selection horizontally without losing the person being checked.
+  $effect(() => {
+    const frame = shots[photo.id]?.closest("button");
+    if (!frame) return;
+    const left = frame.offsetLeft;
+    const right = left + frame.offsetWidth;
+    if (left < compare.scrollLeft) compare.scrollLeft = left;
+    else if (right > compare.scrollLeft + compare.clientWidth) compare.scrollLeft = right - compare.clientWidth;
+  });
 
   // A double-click opens a frame in the loupe only when both clicks land in compare, so a stray click arriving right
   // after opening compare from the grid cannot open or select whichever frame happens to be under the pointer.
@@ -46,11 +59,21 @@
     return face.blink >= 0.5 ? { text: "eyes closed?", cls: "warn" } : { text: "eyes open", cls: "keep" };
   }
 
-  const columns = $derived(Math.min(Math.max(frames.length, 2), 6));
+  // The cached crop is 1.5 times the face. Zoom to fill 90% of the square, easing off where the photo
+  // edge leaves too little padding to trim safely.
+  function faceZoom(frame: Photo, face: Face): number {
+    if (face.cut_off) return 1;
+    if (!frame.w || !frame.h) return 1.35;
+    const [x, y, w, h] = face.box;
+    const side = 1.5 * Math.max(w * frame.w, h * frame.h);
+    const margin = Math.min(x * frame.w, (1 - x - w) * frame.w, y * frame.h, (1 - y - h) * frame.h);
+    return side / Math.max(side / 1.35, side - 2 * margin);
+  }
+
   const claudeSummary = $derived(frames.find((f) => f.burst.claude)?.burst.claude ?? null);
 </script>
 
-<div class="compare" style:--cols={columns}>
+<div class="compare" bind:this={compare} style:--cols={frames.length}>
   {#if claudeSummary}
     <div class="claude-banner">
       <span class="badge claude">★ Claude suggests #{claudeSummary.best}</span>
@@ -69,7 +92,10 @@
         ondblclick={() => armed === frame.id && onopen(frame)}
       >
         <div class="shot">
-          <img src={urls.screen(frame)} alt={frame.name} />
+          <img bind:this={shots[frame.id]} src={urls.screen(frame)} alt={frame.name} />
+          {#if ui.heat && shots[frame.id] && analyses[frame.id]}
+            <FocusMap image={shots[frame.id]} analysis={analyses[frame.id]} />
+          {/if}
           <span class="corner"><Mark {mark} size={20} /></span>
         </div>
         <div class="label">
@@ -92,7 +118,9 @@
         {@const face = faceOf(frame, track)}
         <div class="cell" class:active={frame.id === photo.id}>
           {#if face}
-            <img src={urls.face(frame.id, face.idx, frame.v)} alt="face, frame {frame.burst.position}" loading="lazy" />
+            <div class="portrait">
+              <img src={urls.face(frame.id, face.idx, frame.v)} alt="face, frame {frame.burst.position}" loading="lazy" style:scale={faceZoom(frame, face)} />
+            </div>
             <div class="face-badges">
               <span class="badge {eyes(face).cls}">{eyes(face).text}</span>
               {#if face.smile !== null}<span class="badge">smile {Math.round(face.smile * 100)}%</span>{/if}
@@ -122,27 +150,31 @@
   {/if}
   <p class="hint muted">
     <kbd>←</kbd><kbd>→</kbd> frame, then on past the burst · <kbd>↑</kbd><kbd>↓</kbd> photo or burst · <kbd>N</kbd> next to decide · <kbd>G</kbd> keep
-    it and reject the open frames · <kbd>F</kbd> reject · <kbd>U</kbd> clear · <kbd>C</kbd> or double-click: this frame in the loupe · <kbd>Esc</kbd> back to the grid
+    it and reject the open frames · <kbd>F</kbd> reject · <kbd>U</kbd> clear · <kbd>M</kbd> focus maps · <kbd>C</kbd> or double-click: this frame in the loupe · <kbd>Esc</kbd> back to the grid
   </p>
 </div>
 
 <style>
-  .compare { height: 100%; overflow: auto; padding: 8px; }
-  .frames, .strip { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 8px; }
-  .strip { grid-template-columns: 80px repeat(var(--cols), minmax(0, 1fr)); margin-top: 8px; }
-  .frame { padding: 0; background: #000; border: 2px solid transparent; border-radius: 6px; overflow: hidden; text-align: left; }
+  .compare { position: relative; height: 100%; overflow: auto; padding: 8px; --gap: 8px; }
+  .frames, .strips { min-width: calc(var(--cols) * (160px + var(--gap)) - var(--gap)); }
+  .frames, .strip { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: var(--gap); }
+  .strip { margin-top: 8px; row-gap: 4px; }
+  .frame { display: flex; flex-direction: column; padding: 0; background: #000; border: 2px solid transparent; border-radius: 6px; overflow: hidden; text-align: left; }
   .frame.active, .cell.active { border-color: var(--accent); }
   .frame.rejected img { opacity: 0.45; }
-  .shot { position: relative; }
-  .frame img { width: 100%; aspect-ratio: 3 / 2; object-fit: contain; display: block; background: #000; }
+  .shot { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 3 / 2; min-height: 0; }
+  .compare:has(.strips) .shot { max-height: 43vh; }
+  .shot img { max-width: 100%; max-height: 100%; }
   .corner { position: absolute; top: 6px; left: 6px; display: flex; pointer-events: none; }
   .label { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; padding: 4px 6px; }
   .said { color: var(--muted); font-size: 12px; margin-right: 2px; }
   .issues { padding: 0 6px 6px; font-size: 12px; }
-  .who { align-self: center; font-size: 12px; }
-  .cell { position: relative; border: 2px solid transparent; border-radius: 6px; background: #000; min-height: 120px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-  .cell img { width: 100%; height: 220px; object-fit: contain; display: block; }
-  .face-badges { position: absolute; bottom: 4px; left: 4px; display: flex; gap: 3px; flex-wrap: wrap; }
+  .who { grid-column: 1 / -1; font-size: 12px; position: sticky; left: 8px; justify-self: start; }
+  .cell { border: 2px solid transparent; border-radius: 6px; background: #000; min-height: 120px; display: flex; flex-direction: column; align-items: center; overflow: hidden; }
+  .cell > .muted { margin: auto; }
+  .portrait { width: min(100%, clamp(220px, 30vh, 360px)); aspect-ratio: 1; overflow: hidden; }
+  .portrait img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .face-badges { padding: 4px; display: flex; justify-content: center; gap: 3px; flex-wrap: wrap; }
   .others { margin-top: 10px; }
   .others summary { cursor: pointer; font-size: 12px; }
   .others .strip { opacity: 0.75; }

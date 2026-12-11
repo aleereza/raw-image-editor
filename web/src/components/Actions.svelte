@@ -7,6 +7,7 @@
   // The panel shows the same buttons, with the same labels and in the same places, for a photo, a burst and a frame of
   // one, in every view; a button that does nothing there is disabled (the owner asked for this on 2026-11-22).
   const compare = $derived(ui.mode === "compare");
+  const showingMap = $derived(ui.heat && ui.mode !== "grid");
   const frames = $derived(photo ? burstOf(photo, ui.photos) : []);
   const burst = $derived(frames.length > 1);
   const best = $derived(burst ? frames.find((p) => p.burst.rank === 1) : undefined);
@@ -52,7 +53,7 @@
     <button class:on={ui.mode !== "grid"} onclick={run(act.open)} disabled={ui.mode === "grid" && !photo}>
       <span>Open</span><kbd>Enter</kbd>
     </button>
-    <button class:on={ui.heat && ui.mode === "loupe"} onclick={run(act.focusMap)} disabled={!photo}><span>Focus map</span><kbd>M</kbd></button>
+    <button class:on={showingMap} aria-pressed={showingMap} onclick={run(act.focusMap)} disabled={!photo}><span>Focus map</span><kbd>M</kbd></button>
     <button class:on={ui.zoom} onclick={run(act.zoom)} disabled={!photo}><span>100 % on the eyes</span><kbd>Z</kbd></button>
   </section>
 
