@@ -6,7 +6,7 @@
 """Drive a verification run's web UI with Playwright (headless Chromium) and keep the evidence. See ../SKILL.md.
 
   harness.py smoke [--run NAME]                  the folders page of this run loads and lists its shoots
-  harness.py run JOURNEY.py [--run NAME] [--headed] [--viewport 1600x1000]
+  harness.py run JOURNEY.py [--run NAME] [--headed] [--viewport 1600x1000] [--timezone Area/City]
                                                  call journey(s) from JOURNEY.py with a Session `s`
 
 uv runs this in its own environment (Playwright only), never the project's. Each session writes
@@ -51,12 +51,21 @@ def launch(pw: Playwright, headed: bool) -> Browser:
 class Session:
     """One browser session on one run. `s.page` is the Playwright page; the helpers keep the evidence."""
 
-    def __init__(self, run: dict[str, Any], journey: str, *, headed: bool = False, viewport: str = "1600x1000"):
+    def __init__(
+        self,
+        run: dict[str, Any],
+        journey: str,
+        *,
+        headed: bool = False,
+        viewport: str = "1600x1000",
+        timezone: str | None = None,
+    ):
         self.run = run
         self.base = run["url"]
         self.dir = Path(run["evidence"]) / f"{datetime.now().strftime('%H%M%S')}-{journey}"
         self.headed = headed
         self.width, self.height = (int(v) for v in viewport.split("x"))
+        self.timezone = timezone
         self.shots = 0
         self.failures: list[str] = []
         self.recording = True
@@ -68,7 +77,9 @@ class Session:
         self.events = open(self.dir / "events.jsonl", "a")
         self.pw = sync_playwright().start()
         self.browser = launch(self.pw, self.headed)
-        self.context = self.browser.new_context(viewport={"width": self.width, "height": self.height})
+        self.context = self.browser.new_context(
+            viewport={"width": self.width, "height": self.height}, timezone_id=self.timezone
+        )
         self.context.tracing.start(screenshots=True, snapshots=True)
         self.page = self.context.new_page()
         self.page.set_default_timeout(15_000)
@@ -76,7 +87,9 @@ class Session:
         self.page.on("pageerror", self._page_error)
         self.page.on("requestfailed", self._request_failed)
         self.page.on("response", self._response)
-        self.note(f"run {self.run['name']} at {self.base}; browser {self.browser.version}; {self.width}x{self.height}")
+        zone = self.page.evaluate("Intl.DateTimeFormat().resolvedOptions().timeZone")
+        size = f"{self.width}x{self.height}"
+        self.note(f"run {self.run['name']} at {self.base}; browser {self.browser.version}; {size}; time zone {zone}")
         return self
 
     def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, tb: Any) -> bool:
@@ -224,6 +237,13 @@ class Session:
             time.sleep(0.5)
         raise TimeoutError(f"jobs still running after {timeout:.0f} s")
 
+    def local_date(self) -> str:
+        """Today's date in the page's time zone (the system's, or --timezone), as YYYY-MM-DD."""
+        return self.page.evaluate(
+            "(() => { const d = new Date(), p = (n) => String(n).padStart(2, '0');"
+            " return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })()"
+        )
+
     def current_name(self) -> str:
         """The file name of the photo under the cursor, from the culling page's footer."""
         return self.page.locator("footer .name").inner_text().split(" + ")[0]
@@ -250,6 +270,7 @@ def main() -> int:
         p.add_argument("--run")
         p.add_argument("--headed", action="store_true", help="show the browser window")
         p.add_argument("--viewport", default="1600x1000", help="WIDTHxHEIGHT, e.g. 1366x768 for a small screen")
+        p.add_argument("--timezone", help="the page's time zone, e.g. Etc/GMT+12 (default: the system's)")
     args = parser.parse_args()
     run = rie_verify.pick_run(args.run)
     if not rie_verify.server_alive(run):
@@ -262,7 +283,7 @@ def main() -> int:
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         steps, name = module.journey, args.journey.stem
-    with Session(run, name, headed=args.headed, viewport=args.viewport) as s:
+    with Session(run, name, headed=args.headed, viewport=args.viewport, timezone=args.timezone) as s:
         steps(s)
     return 1 if s.failures else 0
 

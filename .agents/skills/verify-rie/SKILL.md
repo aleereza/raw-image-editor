@@ -86,9 +86,10 @@ It is read-only and answers "is this instance worth driving?". Each check prints
 $S/harness.py smoke --run fix-focus                                   # the folders page of this run loads
 $S/harness.py run $J/done_culling.py --run fix-focus                  # a ready-made journey
 $S/harness.py run /path/to/scratch/my_journey.py --run fix-focus --headed --viewport 1366x768
+$S/harness.py run $J/done_culling.py --run fix-focus --timezone Etc/GMT+12   # the browser a day behind UTC
 ```
 
-The script runs under `uv run --script` in an environment of its own that holds only Playwright 1.64.0, never the project's environment. uv downloads Playwright from PyPI on first use. It uses Playwright's own headless Chromium when it is installed (`uvx playwright@1.64.0 install chromium-headless-shell`), else the system `chromium` or Google Chrome. A journey is a Python file with `journey(s)`. Write new ones in your scratch folder, or in `journeys/` when they should become part of the map:
+The script runs under `uv run --script` in an environment of its own that holds only Playwright 1.64.0, never the project's environment. uv downloads Playwright from PyPI on first use. It uses Playwright's own headless Chromium when it is installed (`uvx playwright@1.64.0 install chromium-headless-shell`), else the system `chromium` or Google Chrome. The browser uses the system's time zone unless `--timezone` names another, so that a date the catalog stores in UTC can be checked at any hour: `Etc/GMT+12` is a day behind UTC from 00:00 to 12:00 UTC, and `Pacific/Kiritimati` a day ahead from 10:00 to 24:00 UTC. A journey is a Python file with `journey(s)`. Write new ones in your scratch folder, or in `journeys/` when they should become part of the map:
 
 ```python
 def journey(s):
@@ -115,6 +116,7 @@ def journey(s):
 | `folders_page()`, `culling(folder_id)`, `open_shoot(name)` | Go to the folders page, an opened folder's culling page, or press Open beside a shoot in the folder browser; `open_shoot` returns the folder id. |
 | `wait_idle(timeout)` | Waits until the run's catalog has no queued or running job (open, edit, export). |
 | `current_name()` | Returns the file name under the cursor, from the culling page's footer. |
+| `local_date()` | Returns today's date in the browser's time zone as `YYYY-MM-DD`, the form the pages show dates in. |
 | `shot(name, locator=None)` | Saves a numbered screenshot and the ARIA snapshot of `locator` (default: the page). |
 | `check(ok, what)` / `until(predicate, what)` | Records PASS or FAIL in `checks.md`; `until` polls first, for what the server stores a moment after a click. A FAIL fails the session without stopping it. |
 | `api(path, save=None)` | GETs the run's API, a second view of what the page shows, and saves it as `api-<save>.json` when named. |

@@ -57,7 +57,8 @@ def journey(s):
     row = s.page.get_by_role("row").filter(has=s.page.get_by_role("button", name=SHOOT, exact=True))
     cells = row.get_by_role("cell").all_inner_texts()
     s.check(cells[5] == str(count), f"In the trash shows {count} ({cells})")
-    s.check(re.fullmatch(r"\d{4}-\d{2}-\d{2}", cells[3]) is not None, f"Culled shows the date ({cells[3]})")
+    today = s.local_date()  # the catalog stores UTC; the owner reads the date where they are
+    s.check(cells[3] == today, f"Culled shows today's local date ({cells[3]}; today is {today})")
     s.shot("folders-after-done", row)
 
     # Restore rejects asks first (a browser confirm), then moves every reject back.
@@ -68,3 +69,11 @@ def journey(s):
     s.check(s.files("photos", SHOOT) == before, "every photo is back in the shoot folder")
     s.check(not s.files(*TRASH), "the run's trash is empty again")
     s.api(f"/api/folders/{folder}/photos", save="photos-after-restore")
+
+    # The Taste page's Agreement by folder shows the same date.
+    s.goto("/taste.html")
+    s.page.get_by_role("heading", name="Agreement by folder").wait_for()
+    taste_row = s.page.get_by_role("row").filter(has=s.page.get_by_role("link", name=SHOOT, exact=True))
+    taste_cells = taste_row.get_by_role("cell").all_inner_texts()
+    s.check(taste_cells[1] == today, f"the Taste page's Culled shows it too ({taste_cells[1]})")
+    s.shot("taste-agreement", taste_row)

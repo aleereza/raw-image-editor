@@ -3,6 +3,7 @@
   // (ADR 0028), edit taste.md, quick "tell the app" notes, approve/edit/dismiss Claude's taste proposals, manage
   // trust-dial switches & personal model versions, and inspect agreement + Claude runs.
   import { onMount } from "svelte";
+  import { localDate } from "../lib/dates";
   import { subscribeJobs, type JobEvent } from "../lib/events";
   import { tasteApi, type LearnedDecision, type LearnedItem, type TasteData, type TasteProposal } from "./api";
 
@@ -349,7 +350,7 @@
               {#each data.trust.models as m (m.id)}
                 <tr>
                   <td>#{m.id}</td>
-                  <td>{m.created_at.slice(0, 10)}</td>
+                  <td>{localDate(m.created_at)}</td>
                   <td>{m.n_train}</td>
                   <td>{m.agreement !== null ? `${Math.round(m.agreement * 100)}%` : "—"}</td>
                   <td>{m.baseline !== null ? `${Math.round(m.baseline * 100)}%` : "—"}</td>
@@ -370,7 +371,7 @@
             {#each data.folders as f (f.id)}
               <tr>
                 <td><a href={`/#folder=${f.id}`}>{f.name}</a></td>
-                <td>{f.culled_at ? f.culled_at.slice(0, 10) : "open"}</td>
+                <td>{f.culled_at ? localDate(f.culled_at) : "open"}</td>
                 <td>{f.metrics ? `${Math.round(f.metrics.share_automatic * 100)}%` : "—"}</td>
                 <td>{f.metrics ? `${Math.round(f.metrics.change_rate * 100)}%` : "—"}</td>
                 <td>{f.metrics ? `${f.metrics.minutes} min` : "—"}</td>

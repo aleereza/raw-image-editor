@@ -34,7 +34,7 @@ Preconditions:
 
 ## Gotchas
 
-- A run's seed gives the learners too little history, so `Ready for you` reads `Nothing to decide right now.` The `taste-learning` and `taste-history` sub-features stay unverified in a fresh run.
+- A run's seed gives the learners too little history, so `Ready for you` reads `Nothing to decide right now.`, and no personal model is trained before 60 culled photos. `taste-learning` and most of `taste-history` stay unverified in a fresh run; `done_culling.py` checks the `Culled` date of `Agreement by folder`.
 - A trust dial button is named after the mode it shows, not after its kind. Find the kind's `.trust-item` by its text first.
 - A fresh run starts with `technical` and `duplicates` on `automatic` and the other kinds on `suggest`. The journeys that check piles (`open_folder.py`, `culling_keys.py` and `done_culling.py`) expect these modes, so run `taste_note.py` after them or in a run of its own.
 - `Approve into taste.md` and `Dismiss` act on Claude's proposals, which need Claude passes. Runs keep Claude off, so the list stays empty.
