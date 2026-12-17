@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, type Browse, type Folder } from "../lib/api";
+  import { localDate } from "../lib/dates";
   import { fileSize, loadFolder, say, ui } from "../lib/state.svelte";
 
   let folders = $state<Folder[]>([]);
@@ -154,7 +155,7 @@
           </td>
           <td>{folder.photos}</td>
           <td>{folder.analyzed_at ? "yes" : "…"}</td>
-          <td>{folder.culled_at ? folder.culled_at.slice(0, 10) : ""}</td>
+          <td>{folder.culled_at ? localDate(folder.culled_at) : ""}</td>
           <td>
             <label class="claude-toggle" title="Allow Claude passes and MCP access for this folder">
               <input
