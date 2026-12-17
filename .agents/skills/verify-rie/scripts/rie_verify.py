@@ -7,7 +7,7 @@ It listens on its own port (7390-7399), so it never touches the owner's server o
 drive or web/dist. Evidence goes to $RIE_VERIFY_HOME/evidence/<run>/ and survives `down`. See ../SKILL.md.
 
 Usage (from any directory; standard library only):
-  rie_verify.py up [--run NAME] [--seed synthetic|samples|none] [--count N] [--open] [--port N] [--checkout DIR]
+  rie_verify.py up [--run NAME] [--seed synthetic|samples|none] [--count N] [--open] [--port N]
   rie_verify.py doctor [--run NAME]
   rie_verify.py seed --kind synthetic|samples [--count N] [--shoot NAME] [--run NAME]
   rie_verify.py open [--shoot NAME] [--run NAME]
@@ -40,7 +40,7 @@ from typing import Any
 
 SCRIPTS = Path(__file__).resolve().parent
 SKILL = SCRIPTS.parent
-DEFAULT_CHECKOUT = SKILL.parents[2]  # .agents/skills/verify-rie -> the checkout this skill belongs to
+CHECKOUT = SKILL.parents[2]  # .agents/skills/verify-rie -> the checkout this skill belongs to
 HOME = Path(os.environ.get("RIE_VERIFY_HOME", "~/.cache/rie/verify")).expanduser()
 RUNS = HOME / "runs"
 EVIDENCE = HOME / "evidence"
@@ -268,8 +268,8 @@ def web_mtime(checkout: Path) -> float:
 def check_checkout(checkout: Path) -> None:
     needs = {
         "src/rie/cli.py": "the app's code",
-        ".venv/bin/python": "the project's environment (`uv sync` in the main checkout; link .venv in a temporary one)",
-        "web/node_modules/vite/bin/vite.js": "the web toolchain (`npm install` in web/; link web/node_modules)",
+        ".venv/bin/python": "the project's environment (`uv sync`)",
+        "web/node_modules/vite/bin/vite.js": "the web toolchain (`npm install` in web/)",
     }
     for rel, what in needs.items():
         if not (checkout / rel).exists():
@@ -282,8 +282,8 @@ def check_checkout(checkout: Path) -> None:
 def build_web(run: dict[str, Any]) -> None:
     """Build the checkout's web UI into the run's own folder; web/dist (which the owner's server serves) is left alone.
 
-    The native config loader keeps Vite from writing a bundled config into web/node_modules, which a temporary
-    checkout shares with the main one.
+    The native config loader keeps Vite from writing a bundled config into web/node_modules, so a build writes nothing
+    into the checkout.
     """
     checkout, folder = Path(run["checkout"]), run_dir(run["name"])
     out = folder / "web-dist"
@@ -418,7 +418,7 @@ def stop_server(run: dict[str, Any]) -> str:
 
 
 def cmd_up(args: argparse.Namespace) -> None:
-    checkout = Path(args.checkout).resolve() if args.checkout else DEFAULT_CHECKOUT
+    checkout = CHECKOUT
     check_checkout(checkout)
     name = args.run or datetime.now().strftime("%Y%m%d-%H%M%S")
     folder = run_dir(name)
@@ -699,7 +699,6 @@ def main(argv: list[str] | None = None) -> int:
     up.add_argument("--seed", choices=("synthetic", "samples", "none"), default="synthetic")
     up.add_argument("--count", type=int, help="photos to seed (synthetic: 12; samples: every top-level NEF)")
     up.add_argument("--open", action="store_true", help="also open the seeded shoot and wait for its analysis")
-    up.add_argument("--checkout", help="checkout under test (default: the one holding this skill)")
     up.add_argument("--timeout", type=float, default=120.0, help="seconds to wait for the server")
     up.add_argument("--timeout-open", type=float, default=600.0, help="seconds to wait for --open")
 

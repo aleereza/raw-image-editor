@@ -4,7 +4,7 @@ This directory is the maintained source for verifying the user-facing behaviour 
 
 ## Baseline preconditions
 
-- Run every command from the root of the checkout under test, with `S=.agents/skills/verify-rie/scripts J=.agents/skills/verify-rie/journeys`.
+- Run every command from the root of the main checkout, with `S=.agents/skills/verify-rie/scripts J=.agents/skills/verify-rie/journeys`.
 - Start a run of your own with `$S/rie_verify.py up --run NAME`. It serves `http://127.0.0.1:<port>` (7390-7399, printed as `READY`) from `~/.cache/rie/verify/runs/NAME/`, with its own catalog, cache, trash (`xdg-data/`) and web build.
 - The run's photos folder holds `synthetic-shoot`: 12 drawn JPEGs that sort into two scenes, bursts `DSC_0002.JPG`-`DSC_0005.JPG` and `DSC_0007.JPG`-`DSC_0009.JPG`, 3 photos kept by the app (`DSC_0001.JPG`, `DSC_0010.JPG` and `DSC_0012.JPG`), 5 rejected by the app (`DSC_0003.JPG`-`DSC_0006.JPG` and `DSC_0011.JPG`) and 4 to decide. A feature that needs real raw files says `--seed samples`.
 - `$S/rie_verify.py doctor --run NAME` prints `doctor: OK, worth driving`.

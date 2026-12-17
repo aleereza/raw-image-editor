@@ -18,7 +18,7 @@ The app is a local web UI served by `rie serve` (FastAPI and a Svelte build in `
 
 ## Launch
 
-Run the commands from the root of the checkout under test, which is the main checkout or a temporary one. `S` and `J` are used in every recipe:
+Run the commands from the root of the main checkout. A run uses its working tree as it is, so other sessions' uncommitted changes are part of what you verify: when a check fails in code you didn't change, look at `git status` first. `S` and `J` are used in every recipe:
 
 ```bash
 S=.agents/skills/verify-rie/scripts J=.agents/skills/verify-rie/journeys
@@ -49,15 +49,12 @@ What `up` does, in order:
 | `--seed synthetic` (default), `samples` or `none` | Picks what goes into the first shoot folder. |
 | `--count N` | Sets the number of photos: synthetic 12 by default; samples every top-level NEF by default. |
 | `--open` | Also opens the shoot through the API and waits for the analysis: a precondition for journeys that start on an opened folder. Opening is a feature too; when it is under test, press Open in the UI instead. |
-| `--checkout DIR` | Tests another checkout with this checkout's scripts. |
 
 Seed data:
 
 - **synthetic** (`scripts/make_shoot.py`): 12 drawn camera-like JPEGs with Nikon D7100 EXIF go through the app's real scan, previews, focus analysis, grouping and sorting in about 3 seconds. They form two scenes and seven tiles: A1; burst B1-B4 with B3 blurred; C1 very dark; burst D1-D3; then E1, F1 (blurred) and G1. After analysis, 4 photos are your call, 5 are auto-reject (B2-B4, C1 and F1) and 3 are auto-keep (A1, E1 and G1). File names run from `DSC_0001.JPG` (A1) to `DSC_0012.JPG` (G1). The shoot has no faces and no raw files, so eye focus, face crops and RawTherapee edits need samples.
 - **samples**: the first N NEFs in `~/.cache/rie/samples` (or `$RIE_SAMPLES`), hard-linked, so they cost no space and stay read-only (a scan skips symlinks). Analysis takes about 5 seconds a photo. Edits and exports need `rawtherapee-cli`.
 - `$S/rie_verify.py seed --run NAME --kind synthetic|samples [--count N] [--shoot NAME]` adds another shoot folder to a running run.
-
-Temporary checkout: link `.venv`, `web/node_modules` and each folder in `models/` from the main checkout. Never run `uv run` or `uv sync` for the project there, because they would re-sync the shared venv; the scripts' own `uv run --script` leaves it alone. `up` works there unchanged.
 
 After you change code while a run is up, use `$S/rie_verify.py restart --run NAME` for Python (the catalog and shoots stay) or `$S/rie_verify.py rebuild --run NAME` for `web/`, then load the page again. `doctor` says when either is due.
 
