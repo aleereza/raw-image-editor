@@ -16,8 +16,8 @@ frames make two scenes:
 - scene 1: A1 alone; B1-B4, a burst 0.2 s apart with B3 blurred; C1 very dark (a flash that did not fire);
 - scene 2 (ten minutes later): D1-D3, a burst 0.3 s apart; E1, F1 (blurred) and G1, 20 s apart.
 
-More frames add singles to scene 2; fewer take the first N. Faces, eye focus and RawTherapee edits need real raw
-files: seed the sample NEFs instead (`--seed samples`).
+More frames add singles to scene 2; fewer take the first N. Faces and RawTherapee edits need real raw files: seed
+the sample NEFs instead (`--seed samples`), or for eye focus the NEFs with soft copies (`--seed eyes`).
 """
 
 from __future__ import annotations

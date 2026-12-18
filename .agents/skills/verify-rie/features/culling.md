@@ -10,7 +10,7 @@ The culling page shows every photo of an opened folder by scene, in shooting ord
 - `cull-reason` asks `Why you went against the app` when a decision overrules the app's call: keys `1` blur, `2` eyes, `3` expression, `4` duplicate, `5` composition and `6` exposure, or `Skip`.
 - `cull-advance` moves the cursor to the next tile after a decision that needs no question, and after the question is answered or skipped.
 - `cull-loupe` opens one photo with `Enter` and goes back to the grid with `Esc`; the footer names the photo.
-- `cull-focus-map` toggles the focus map with `M` in the loupe (and in burst compare, on every frame).
+- `cull-focus-map` toggles the focus map with `M` in the loupe (and in burst compare, on every frame). It takes turns with the eye squares that `E` draws ([Eye focus](./eye-focus.md)).
 - `cull-compare` opens a burst's frames side by side with `C` (or `Enter`); `A` accepts the app's pick: it keeps the app's best frame and rejects the burst's other open frames.
 - `cull-guide` opens the `Guide and keys` dialog with `?`.
 
@@ -18,7 +18,7 @@ The culling page shows every photo of an opened folder by scene, in shooting ord
 
 - Open a shoot on the folders page, or press its name in `Opened folders`. The culling page's address is `/#folder=<id>`.
 - Press the keys in the grid, the loupe or burst compare; the `?` guide lists them all.
-- Use the buttons of the `Actions` panel on the right, each named with its key: `✓ Keep`, `✗ Reject`, `Clear my decision`, `Compare frames`, `Accept the app's pick`, `Open`, `Focus map`, `100 % on the eyes`, `Next to decide`, `Show every photo` and `Guide and keys`, among others.
+- Use the buttons of the `Actions` panel on the right, each named with its key: `✓ Keep`, `✗ Reject`, `Clear my decision`, `Compare frames`, `Accept the app's pick`, `Open`, `Focus map`, `Eye focus`, `100 % on the eyes`, `Next to decide`, `Show every photo` and `Guide and keys`, among others.
 - Double-click a tile: a photo opens in the loupe and a burst in burst compare. The mouse's back button does what `Esc` does.
 - There is no CLI entry for decisions.
 
@@ -51,5 +51,5 @@ Preconditions:
 - Answering the question needs the keys `1`-`6` or `Skip`. Any other key skips the question and does its own job.
 - `s.page.goto` to the culling page with only another `#fragment` is read as Back, which returns to the folders page. Use `s.culling(folder)`, which loads the page afresh.
 - Keys do nothing while a text field has focus. Click a tile first.
-- The synthetic photos have no faces or AF points, so `Z` (100 % on the eyes) and face rows in burst compare show nothing useful. Drive them on `--seed samples`.
+- The synthetic photos have no faces or AF points, so `Z` (100 % on the eyes) and face rows in burst compare show nothing useful, and every tile reads `Eyes in focus —`. Drive them on `--seed samples`, and eye focus on `--seed eyes` ([Eye focus](./eye-focus.md)).
 - A journey that needs a shoot without decisions fails after `culling_keys.py` has run once. Start a fresh run.

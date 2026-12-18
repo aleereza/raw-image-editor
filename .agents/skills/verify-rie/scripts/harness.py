@@ -187,9 +187,21 @@ class Session:
         folder = self.run_path(*parts)
         return sorted(p.name for p in folder.iterdir() if p.is_file()) if folder.is_dir() else []
 
-    def confirm_next(self) -> None:
-        """Accept the next browser confirm() (Restore rejects asks one); Playwright would otherwise dismiss it."""
-        self.page.once("dialog", lambda dialog: dialog.accept())
+    def confirm_next(self, accept: bool = True) -> list[str]:
+        """Answer the next browser confirm() (Restore rejects and Reject in Review ask one): accept it, or dismiss it
+        as Playwright otherwise does. The returned list receives the question, so a journey can check what it asked."""
+        asked: list[str] = []
+
+        def answer(dialog: Any) -> None:
+            asked.append(dialog.message)
+            self.note(f"{'accepted' if accept else 'dismissed'} the confirm: {dialog.message}")
+            if accept:
+                dialog.accept()
+            else:
+                dialog.dismiss()
+
+        self.page.once("dialog", answer)
+        return asked
 
     # -- the app ----------------------------------------------------------------------------------------------------
 

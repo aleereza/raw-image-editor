@@ -6,7 +6,7 @@ This directory is the maintained source for verifying the user-facing behaviour 
 
 - Run every command from the root of the main checkout, with `S=.agents/skills/verify-rie/scripts J=.agents/skills/verify-rie/journeys`.
 - Start a run of your own with `$S/rie_verify.py up --run NAME`. It serves `http://127.0.0.1:<port>` (7390-7399, printed as `READY`) from `~/.cache/rie/verify/runs/NAME/`, with its own catalog, cache, trash (`xdg-data/`) and web build.
-- The run's photos folder holds `synthetic-shoot`: 12 drawn JPEGs that sort into two scenes, bursts `DSC_0002.JPG`-`DSC_0005.JPG` and `DSC_0007.JPG`-`DSC_0009.JPG`, 3 photos kept by the app (`DSC_0001.JPG`, `DSC_0010.JPG` and `DSC_0012.JPG`), 5 rejected by the app (`DSC_0003.JPG`-`DSC_0006.JPG` and `DSC_0011.JPG`) and 4 to decide. A feature that needs real raw files says `--seed samples`.
+- The run's photos folder holds `synthetic-shoot`: 12 drawn JPEGs that sort into two scenes, bursts `DSC_0002.JPG`-`DSC_0005.JPG` and `DSC_0007.JPG`-`DSC_0009.JPG`, 3 photos kept by the app (`DSC_0001.JPG`, `DSC_0010.JPG` and `DSC_0012.JPG`), 5 rejected by the app (`DSC_0003.JPG`-`DSC_0006.JPG` and `DSC_0011.JPG`) and 4 to decide. A feature that needs real raw files says `--seed samples`, and eye focus says `--seed eyes`.
 - `$S/rie_verify.py doctor --run NAME` prints `doctor: OK, worth driving`.
 - Claude passes are off, and the run has no photo drive.
 - Never drive the owner's own `rie serve` on port 7317, or any instance this run did not start.
@@ -47,8 +47,9 @@ Keep implementation details out of the map. Name only user paths, stable handles
 
 - [Open a shoot folder](./open-folder.md) covers the folder browser, the open job and its analysis, the `Opened folders` table and `rie open`.
 - [Cull with the keyboard](./culling.md) covers filters, keep and reject with the owner's reason, clear, the loupe, the focus map, burst compare and the guide.
+- [Eye focus](./eye-focus.md) covers the eye score under each photo, the squares that `E` draws in the loupe and burst compare, the cutoff's technical reject, the burst ranking and the guide's section.
 - [Done culling](./done-culling.md) covers moving rejects to the trash, the folders page's `Restore rejects` and `rie restore`.
-- [Review and export edits](./review-edits.md) covers the automated edits, before and after, the edit panel and the export to `jpg/`, from the review page and the CLI.
+- [Review and export edits](./review-edits.md) covers the automated edits, before and after, the edit panel with its nudges and contrast, Reject beside Hide, and the export to `jpg/`, from the review page and the CLI.
 - [Taste](./taste.md) covers taste notes and the trust dial on the Taste page, and `rie learn`.
 
-The map describes the app at commit `a387e11`. Update a feature file in the same change as the behaviour it describes.
+The map describes the app at commit `969c235`. Update a feature file in the same change as the behaviour it describes.

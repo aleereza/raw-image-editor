@@ -7,9 +7,9 @@ It listens on its own port (7390-7399), so it never touches the owner's server o
 drive or web/dist. Evidence goes to $RIE_VERIFY_HOME/evidence/<run>/ and survives `down`. See ../SKILL.md.
 
 Usage (from any directory; standard library only):
-  rie_verify.py up [--run NAME] [--seed synthetic|samples|none] [--count N] [--open] [--port N]
+  rie_verify.py up [--run NAME] [--seed synthetic|samples|eyes|none] [--count N] [--open] [--port N]
   rie_verify.py doctor [--run NAME]
-  rie_verify.py seed --kind synthetic|samples [--count N] [--shoot NAME] [--run NAME]
+  rie_verify.py seed --kind synthetic|samples|eyes [--count N] [--shoot NAME] [--run NAME]
   rie_verify.py open [--shoot NAME] [--run NAME]
   rie_verify.py evidence LABEL [--run NAME]
   rie_verify.py rie [--run NAME] -- ARGS     (the app's own CLI, with the run's config, catalog and trash)
@@ -47,7 +47,7 @@ EVIDENCE = HOME / "evidence"
 SAMPLES = Path(os.environ.get("RIE_SAMPLES", "~/.cache/rie/samples")).expanduser()
 OWNER_PORT = 7317  # the owner's always-on `rie serve` (systemd user service rie-serve): never ours
 PORTS = range(7390, 7400)
-SHOOTS = {"synthetic": "synthetic-shoot", "samples": "sample-shoot"}
+SHOOTS = {"synthetic": "synthetic-shoot", "samples": "sample-shoot", "eyes": "eye-shoot"}
 
 
 class VerifyError(RuntimeError):
@@ -303,12 +303,12 @@ def seed(run: dict[str, Any], kind: str, count: int | None, shoot: str | None) -
     folder = Path(run["photos"]) / (shoot or SHOOTS[kind])
     if folder.exists():
         raise VerifyError(f"{folder} exists already; pass --shoot with another name")
+    python = Path(run["checkout"]) / ".venv" / "bin" / "python"
     if kind == "synthetic":
-        python = Path(run["checkout"]) / ".venv" / "bin" / "python"
         cmd = [str(python), str(SCRIPTS / "make_shoot.py"), str(folder), "--count", str(count or 12)]
         subprocess.run(cmd, check=True)
     else:
-        nefs = sorted(SAMPLES.glob("*.NEF"))[: count or None]
+        nefs = sorted(SAMPLES.glob("*.NEF"))[: count or (4 if kind == "eyes" else None)]
         if not nefs:
             raise VerifyError(f"no NEFs at the top of {SAMPLES}; set RIE_SAMPLES or seed --kind synthetic")
         folder.mkdir(parents=True)
@@ -320,6 +320,8 @@ def seed(run: dict[str, Any], kind: str, count: int | None, shoot: str | None) -
             except OSError:
                 shutil.copy2(nef, folder / nef.name)
                 (folder / nef.name).chmod(0o444)
+        if kind == "eyes":  # beside each NEF, a blurred copy of its embedded JPEG: eyes below the cutoff
+            subprocess.run([str(python), str(SCRIPTS / "soften.py"), str(folder), *map(str, nefs)], check=True)
     run.setdefault("shoots", []).append(folder.name)
     return folder
 
@@ -696,8 +698,8 @@ def main(argv: list[str] | None = None) -> int:
     up = sub.add_parser("up", help="build, seed and start a disposable instance")
     up.add_argument("--run", help="run name (default: a timestamp)")
     up.add_argument("--port", type=int, help=f"default: the first free one in {PORTS.start}-{PORTS.stop - 1}")
-    up.add_argument("--seed", choices=("synthetic", "samples", "none"), default="synthetic")
-    up.add_argument("--count", type=int, help="photos to seed (synthetic: 12; samples: every top-level NEF)")
+    up.add_argument("--seed", choices=("synthetic", "samples", "eyes", "none"), default="synthetic")
+    up.add_argument("--count", type=int, help="photos to seed (synthetic: 12; samples: every top-level NEF; eyes: 4)")
     up.add_argument("--open", action="store_true", help="also open the seeded shoot and wait for its analysis")
     up.add_argument("--timeout", type=float, default=120.0, help="seconds to wait for the server")
     up.add_argument("--timeout-open", type=float, default=600.0, help="seconds to wait for --open")
@@ -717,9 +719,9 @@ def main(argv: list[str] | None = None) -> int:
 
     sd = sub.add_parser("seed", help="add a made-up shoot folder to a run")
     sd.add_argument("--run")
-    sd.add_argument("--kind", choices=("synthetic", "samples"), required=True)
+    sd.add_argument("--kind", choices=("synthetic", "samples", "eyes"), required=True)
     sd.add_argument("--count", type=int)
-    sd.add_argument("--shoot", help="folder name (default: synthetic-shoot or sample-shoot)")
+    sd.add_argument("--shoot", help="folder name (default: synthetic-shoot, sample-shoot or eye-shoot)")
 
     op = sub.add_parser("open", help="open a seeded shoot through the API and wait (a precondition, not a proof)")
     op.add_argument("--run")
