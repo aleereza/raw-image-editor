@@ -32,7 +32,7 @@ import cv2
 import numpy as np
 
 from . import learning, locations
-from .agents import baseline, c5, color, exposure, geometry, gravity, harmonize, qa, wb
+from .agents import baseline, c5, color, exposure, geometry, gravity, harmonize, qa, tone, wb
 from .agents import colorspace as cs
 from .agents.context import ImageContext, load_contexts
 from .agents.linear import read_linear
@@ -49,8 +49,14 @@ from .scan.folder import folder_path
 type Progress = Callable[[str, int, int], None]
 
 QA_EDGE = 1024  # renders are checked at this long edge
-AGENTS = ("geometry", "white_balance", "exposure", "color", "baseline")
-GROUP_OF = {"geometry": "geometry", "white_balance": "white_balance", "exposure": "exposure", "color": "color"}
+AGENTS = ("geometry", "white_balance", "exposure", "tone", "color", "baseline")
+GROUP_OF = {
+    "geometry": "geometry",
+    "white_balance": "white_balance",
+    "exposure": "exposure",
+    "tone": "tone",
+    "color": "color",
+}
 
 
 class EditError(RuntimeError):
@@ -81,6 +87,7 @@ class PhotoEdit:
     errors: list[str] = field(default_factory=list)
     seconds: dict[str, float] = field(default_factory=dict)
     probe: qa.NeutralProbe | None = None
+    tone_probe: tone.Probe | None = None
     neutral: tuple[float, float] | None = None
 
     @property
@@ -170,6 +177,7 @@ def _measure(photo: PhotoEdit, cfg: Config, settings: EditSettings) -> None:
         photo.proposals["geometry"] = geometry.propose(ctx)
         photo.proposals["white_balance"] = wb.propose(ctx, keep_warm=settings.keep_warm)
         photo.proposals["exposure"] = exposure.propose(ctx, settings.look)
+        photo.tone_probe = tone.Probe.from_before(ctx.before)
         final = photo.proposals["white_balance"].evidence.get("final")
         multipliers = ctx.linear.camera.multipliers(final["temp"], final["green"]) if final else ctx.linear.as_shot
         photo.proposals["color"] = color.propose(ctx, multipliers)
@@ -225,6 +233,22 @@ def adjust(photo: PhotoEdit, params: Params, provenance: dict[str, dict[str, Any
         }
 
 
+def _resolved_exposure(photo: PhotoEdit, in_use: dict[str, Any]) -> tuple[float, int, int]:
+    """Final (ev, shadows, highlight_compression) after routing, learned adjustments and locks, for the tone agent."""
+    ctx = photo.ctx
+    proposal = photo.proposals.get("exposure")
+    exp: dict[str, Any] = {}
+    if proposal is not None and not ctx.is_locked("exposure"):
+        exp = dict(proposal.route().applied.get("exposure", {}))
+    kind = learning.kind_of(ctx)
+    if kind is not None and in_use and not ctx.is_locked("exposure", "ev"):
+        found = in_use.get(f"{kind[0]}:{learning.EXPOSURE.key}")
+        if found:
+            exp["ev"] = round(float(exp.get("ev", 0.0)) + float(found["value"]), 2)
+    exp.update(ctx.locked.get("exposure", {}))
+    return float(exp.get("ev", 0.0)), int(exp.get("shadows", 0)), int(exp.get("highlight_compression", 0))
+
+
 def compose(photo: PhotoEdit, look: Look, in_use: dict[str, Any] | None = None) -> None:
     """Route the proposals and build the recipe: look, applied proposals, the owner's accepted adjustments for its
     kind of scene, baseline, then the owner's locks."""
@@ -239,7 +263,7 @@ def compose(photo: PhotoEdit, look: Look, in_use: dict[str, Any] | None = None) 
                 provenance[f"{group}.{name}"] = dict(source)
 
     put(look.params(), {"source": f"look:{look.id}"})
-    for name in ("geometry", "white_balance", "exposure", "color"):
+    for name in ("geometry", "white_balance", "exposure", "tone", "color"):
         proposal = photo.proposals.get(name)
         if proposal is None:
             continue
@@ -254,6 +278,9 @@ def compose(photo: PhotoEdit, look: Look, in_use: dict[str, Any] | None = None) 
             wbp = applied["white_balance"]
             if "temperature_k" in wbp:
                 applied = {"white_balance": {**wbp, "temperature_k": round(look.warm(wbp["temperature_k"]))}}
+        if name == "tone" and look.contrast and applied:
+            con = max(-100, min(100, int(applied.get("tone", {}).get("contrast", 0)) + look.contrast))
+            applied = {"tone": {**applied.get("tone", {}), "contrast": con}}
         if name == "color" and look.vibrance:
             vib = int(applied.get("color", {}).get("vibrance", 0)) + look.vibrance
             applied = {"color": {**applied.get("color", {}), "vibrance": vib, "protect_skin": True}}
@@ -400,6 +427,27 @@ def edit_folder(
     run.scenes_harmonized = harmonize.harmonize(frames)
     in_use = learning.adjustments(conn)  # what the owner accepted from the edit learner (ADR 0029)
     for photo in run.photos:
+        if photo.errors or photo.tone_probe is None:
+            continue
+        ev, shadows, hc = _resolved_exposure(photo, in_use)
+        photo.proposals["tone"] = tone.propose(
+            photo.ctx, settings.look, ev=ev, shadows=shadows, highlight_compression=hc, probe=photo.tone_probe
+        )
+        photo.tone_probe = None
+    tone_frames = [
+        harmonize.Frame(
+            p.ctx.name,
+            p.ctx.scene,
+            None,
+            None,
+            p.ctx.meta,
+            tone=None if p.ctx.is_locked("tone") else p.proposals.get("tone"),
+        )
+        for p in run.photos
+        if not p.errors
+    ]
+    harmonize.harmonize_tone(tone_frames)
+    for photo in run.photos:
         if not photo.errors:
             compose(photo, settings.look, in_use)
     report("render", 0)
@@ -469,6 +517,9 @@ def metrics(run: EditRun) -> dict[str, Any]:
     evs = [float(p.params.get("exposure", {}).get("ev", 0.0)) for p in photos]
     out["exposure"]["ev_median"] = round(float(np.median(evs)), 2) if evs else 0.0
     out["exposure"]["ev_range"] = [round(min(evs), 2), round(max(evs), 2)] if evs else [0.0, 0.0]
+    contrasts = [int(p.params.get("tone", {}).get("contrast", 0)) for p in photos]
+    out["tone"]["contrast_median"] = round(float(np.median(contrasts)), 1) if contrasts else 0.0
+    out["tone"]["contrast_range"] = [min(contrasts), max(contrasts)] if contrasts else [0, 0]
     with_faces = [p for p in photos if p.ctx.trusted_faces and p.checks]
     clipped = sum(any(c.name == "faces clipped" and not c.ok for c in p.checks) for p in with_faces)
     out["exposure"]["clipped_faces_share"] = round(clipped / max(1, len(with_faces)), 3)
@@ -499,6 +550,7 @@ def describe_change(photo: PhotoEdit) -> list[dict[str, str]]:
         "geometry": "Straighten",
         "white_balance": "WB",
         "exposure": "Exposure",
+        "tone": "Tone",
         "color": "Color",
         "baseline": "Detail",
     }
@@ -514,6 +566,8 @@ def describe_change(photo: PhotoEdit) -> list[dict[str, str]]:
             value = f"{applied['white_balance']['temperature_k']} K"
         elif name == "exposure" and applied.get("exposure", {}).get("ev"):
             value = f"{applied['exposure']['ev']:+.2f} EV"
+        elif name == "tone" and applied.get("tone", {}).get("contrast"):
+            value = f"contrast {applied['tone']['contrast']:+d}"
         elif name == "geometry" and applied.get("geometry", {}).get("rotate_deg"):
             value = f"{applied['geometry']['rotate_deg']:+.2f}°"
         elif name == "color" and applied.get("color", {}).get("vibrance"):

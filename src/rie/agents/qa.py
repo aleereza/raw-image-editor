@@ -175,13 +175,16 @@ def face_check(render: np.ndarray, faces: list[Face], params: Params) -> Check:
     if worst <= FACE_CLIP:
         return Check("faces clipped", True, worst, FACE_CLIP, "faces keep their highlights")
     exposure = params.get("exposure", {})
-    fix = {
+    fix: dict[str, dict[str, Any]] = {
         "exposure": {
             "ev": round(float(exposure.get("ev", 0.0)) - 0.3, 2),
             "highlight_compression": max(60, int(exposure.get("highlight_compression", 0))),
             "highlight_threshold": int(exposure.get("highlight_threshold", 80)),
         }
     }
+    contrast = int(params.get("tone", {}).get("contrast", 0))
+    if contrast > 0:
+        fix["tone"] = {"contrast": max(0, contrast - 8)}
     return Check("faces clipped", False, worst, FACE_CLIP, f"{worst:.0%} of a face is clipped", fix)
 
 
@@ -191,7 +194,10 @@ def shadow_check(render: np.ndarray, params: Params) -> Check:
     if crushed <= SHADOW_CRUSH or float(np.median(y)) < 0.05:  # a dark frame may be meant to be dark
         return Check("shadows crushed", True, crushed, SHADOW_CRUSH, "shadows keep detail")
     shadows = int(params.get("exposure", {}).get("shadows", 0))
-    fix = {"exposure": {"shadows": min(100, shadows + 15)}}
+    fix: dict[str, dict[str, Any]] = {"exposure": {"shadows": min(100, shadows + 15)}}
+    contrast = int(params.get("tone", {}).get("contrast", 0))
+    if contrast > 0:
+        fix["tone"] = {"contrast": max(0, contrast - 10)}
     return Check("shadows crushed", False, crushed, SHADOW_CRUSH, f"{crushed:.0%} of the frame is black", fix)
 
 

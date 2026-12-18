@@ -96,6 +96,9 @@ def read_sidecar(text: str, name: str = "") -> SidecarInfo:
     ev = _float(profile, "Exposure", "Compensation")
     if ev:
         put("exposure", "ev", round(ev, 3), auto_exposure)
+    contrast = _float(profile, "Exposure", "Contrast")
+    if contrast:
+        put("tone", "contrast", round(contrast), auto_exposure)
     highlight = _float(profile, "Exposure", "HighlightCompr")
     if highlight:
         put("exposure", "highlight_compression", int(highlight), auto_exposure)

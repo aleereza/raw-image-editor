@@ -247,7 +247,7 @@
       <p class="why">{reasonText(agent.why)}</p>
       {#each agent.flags as flag, i (i)}<p class="flag">⚠ {flag}</p>{/each}
     {:else if tab === "tone"}
-      <p class="note">No agent sets the tone: it comes from the look, and Claude's polish may change the contrast.</p>
+      <p class="note">No contrast proposal from the last edit run: the curve comes from the look, and Edit again runs the tone agent.</p>
     {:else if t.agent}
       <p class="note">The last edit run left no proposal for this group.</p>
     {/if}
@@ -335,6 +335,13 @@
       {:else if t.nudge === "ev"}
         <button onclick={nudge("ev", -1, -3)} title="Darker ([; Shift+click: −0.45 EV)"><kbd>[</kbd> darker</button>
         <button onclick={nudge("ev", 1, 3)} title="Brighter (]; Shift+click: +0.45 EV)"><kbd>]</kbd> brighter</button>
+      {:else if t.nudge === "contrast"}
+        <button onclick={nudge("contrast", -1, -3)} title="Less contrast (-; _ or Shift+click: −15)">
+          <kbd>-</kbd> less contrast
+        </button>
+        <button onclick={nudge("contrast", 1, 3)} title="More contrast (=; + or Shift+click: +15)">
+          <kbd>=</kbd> more contrast
+        </button>
       {:else if t.nudge === "rotate"}
         <button class="turn" onclick={nudge("rotate", -5, -5)} title="Turn 0.5° clockwise">↻ 0.5°</button>
         <button class="turn" onclick={nudge("rotate", -1, -5)} title={"Turn 0.1° clockwise ({; Shift+click: 0.5°)"}>

@@ -4,7 +4,7 @@
 import type { Edit, HistoryGroup, Proposal } from "./api";
 
 export type Group = "white_balance" | "exposure" | "tone" | "color" | "geometry" | "lens" | "detail";
-export type Nudge = "warmth" | "ev" | "rotate";
+export type Nudge = "warmth" | "ev" | "contrast" | "rotate";
 
 export interface Tab {
   id: Group;
@@ -27,8 +27,8 @@ export const TABS: Tab[] = [
     nudge: "ev", resettable: true, scene: true, note: "",
   },
   {
-    id: "tone", label: "Tone", key: "3", agent: null,
-    nudge: null, resettable: false, scene: true, note: "The look sets the tone: G opens the look lab.",
+    id: "tone", label: "Tone", key: "3", agent: "tone",
+    nudge: "contrast", resettable: true, scene: true, note: "",
   },
   {
     id: "color", label: "Colour", key: "4", agent: "color",
@@ -112,11 +112,12 @@ export function lockState(e: Edit, g: Group): "all" | "some" | "none" {
 export const ownerSet = (e: Edit, g: Group): boolean =>
   keysOf(e, g).some((k) => (e.provenance[`${g}.${k}`]?.source ?? "").startsWith("human"));
 
-// The edit run writes "<group, with spaces>: <reason>" for the four routed agents (rie.edit.compose), and "QA: …" for
+// The edit run writes "<group, with spaces>: <reason>" for the routed agents (rie.edit.compose), and "QA: …" for
 // the checks on the edited render.
 const REASON_PREFIXES: [string, Group][] = [
   ["white balance: ", "white_balance"],
   ["exposure: ", "exposure"],
+  ["tone: ", "tone"],
   ["color: ", "color"],
   ["geometry: ", "geometry"],
 ];

@@ -12,6 +12,8 @@ scene), so their white balance and exposure should match, or a sequence flickers
   shot with the same settings then get the same EV, and a frame the camera exposed differently is evened out. A
   frame keeps its own EV only on strong evidence (confidence at least STRONG, more than EV_DEVIATE apart). Frames
   with another exposure compensation dialled in are left alone: that difference is the owner's.
+- **Tone (contrast):** frames in the same scene share the scene's weighted median contrast, capped per frame by each
+  frame's own headroom (`headroom_cap`) so a bright backlit frame in a flat scene is not pushed past its limits.
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ STRONG = 0.9
 WB_DEVIATE = 25.0  # mired
 LIGHT_CHANGE = 15.0  # mired between a frame's camera white balance and the scene's
 EV_DEVIATE = 0.5  # EV
+TONE_DEVIATE = 10  # contrast points
+SAME_CONTRAST = 3  # as tone@1: smaller values stay at 0
 SAME_MIRED, SAME_GREEN = 6.0, 0.012  # as the white balance agent: closer than this to the camera's is the camera's
 SMALL_MIRED, SMALL_GREEN = 12.0, 0.03  # as the white balance agent: changes up to this need no review
 
@@ -40,6 +44,7 @@ class Frame:
     wb: Proposal | None
     exposure: Proposal | None
     meta: dict
+    tone: Proposal | None = None
 
 
 def _wmedian(values: list[float], weights: list[float]) -> float:
@@ -144,6 +149,54 @@ def _harmonize_exposure(frames: list[Frame]) -> None:
         p.rationale = f"{target:+.2f} EV to match its scene ({len(usable)} frames); this frame alone: {ev:+.2f} EV"
 
 
+def _harmonize_tone(frames: list[Frame]) -> None:
+    usable = [
+        (f, int(f.tone.params.get("tone", {}).get("contrast", 0)))
+        for f in frames
+        if f.tone is not None and not f.tone.abstain
+    ]
+    if len(usable) < 2:
+        return
+    contrasts = [float(c) for _, c in usable]
+    weights = [f.tone.confidence + 0.05 for f, _ in usable if f.tone is not None]
+    scene_contrast = round(_wmedian(contrasts, weights))
+    for frame, own in usable:
+        p = frame.tone
+        assert p is not None
+        cap = p.evidence.get("headroom_cap")
+        target = min(scene_contrast, round(float(cap))) if isinstance(cap, int | float) else scene_contrast
+        if abs(target) < SAME_CONTRAST:
+            target = 0
+        if p.confidence >= STRONG and abs(target - own) > TONE_DEVIATE:
+            p.evidence["harmonized"] = f"kept its own: {abs(target - own)} from the scene's {scene_contrast:+d}"
+            continue
+        if target == own:
+            p.evidence["harmonized"] = f"matches the scene ({len(usable)} frames)"
+            continue
+        p.params = {"tone": {"contrast": target}}
+        p.as_shot = {"tone": {"contrast": 0}}
+        p.evidence["harmonized"] = f"scene contrast of {len(usable)} frames (this frame alone: {own:+d})"
+        if target == 0:
+            p.rationale = f"contrast left as shot to match its scene ({len(usable)} frames); this frame alone: {own:+d}"
+        else:
+            p.rationale = f"contrast {target:+d} to match its scene ({len(usable)} frames); this frame alone: {own:+d}"
+
+
+def harmonize_tone(frames: list[Frame]) -> int:
+    """Harmonize tone proposals per scene in place; returns how many scenes had two frames or more."""
+    scenes: dict[int, list[Frame]] = {}
+    for frame in frames:
+        if frame.scene is not None:
+            scenes.setdefault(frame.scene, []).append(frame)
+    count = 0
+    for members in scenes.values():
+        if len(members) < 2:
+            continue
+        count += 1
+        _harmonize_tone(members)
+    return count
+
+
 def harmonize(frames: list[Frame]) -> int:
     """Harmonize the proposals of each scene in place; returns how many scenes had two frames or more."""
     scenes: dict[int, list[Frame]] = {}
@@ -157,4 +210,5 @@ def harmonize(frames: list[Frame]) -> int:
         count += 1
         _harmonize_wb(members)
         _harmonize_exposure(members)
+        _harmonize_tone(members)
     return count

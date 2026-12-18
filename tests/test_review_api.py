@@ -181,6 +181,9 @@ def test_review_actions(env):
     nudged = client.post(f"/api/photos/{images[0]}/nudge", json={"kind": "ev", "steps": -2}).json()
     assert nudged["params"]["exposure"]["ev"] == pytest.approx(0.1)
     assert nudged["provenance"]["exposure.ev"]["locked"] is True
+    contrasted = client.post(f"/api/photos/{images[0]}/nudge", json={"kind": "contrast", "steps": 3}).json()
+    assert contrasted["params"]["tone"]["contrast"] == 15
+    assert contrasted["provenance"]["tone.contrast"]["locked"] is True
     assert client.post(f"/api/photos/{images[0]}/nudge", json={"kind": "hue", "steps": 1}).status_code == 400
     locked = client.post(f"/api/photos/{images[1]}/lock", json={"key": "exposure.ev", "locked": True}).json()
     assert locked["provenance"]["exposure.ev"]["locked"] is True

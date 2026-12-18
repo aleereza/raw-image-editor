@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 import pytest
 
-from rie.agents import baseline, c5, color, exposure, geometry, gravity, harmonize, qa, wb
+from rie.agents import baseline, c5, color, exposure, geometry, gravity, harmonize, qa, tone, wb
 from rie.agents import colorspace as cs
 from rie.agents.context import Face, ImageContext
 from rie.agents.linear import LinearRaw
@@ -211,6 +211,70 @@ def test_exposure_leaves_a_face_in_range_and_compresses_new_highlights():
     assert abs(p.params["exposure"]["ev"]) <= 0.3
     predictor = exposure.Predictor(before, NEUTRAL)
     assert predictor.large_clipping(1.0) > exposure.CLIP_LIMIT
+
+
+# --- tone (contrast) ---------------------------------------------------------------------------------------------
+
+
+def _gradient_before(low_srgb: float, high_srgb: float, shape: tuple[int, int] = (240, 360)) -> np.ndarray:
+    """A linear sRGB gradient whose sRGB-encoded luminance spans `low_srgb..high_srgb`."""
+    ramp = np.linspace(low_srgb, high_srgb, shape[1], dtype=np.float32)
+    linear = cs.decode_srgb(ramp)[None, :, None]
+    return np.broadcast_to(linear, (*shape, 3)).copy()
+
+
+def test_tone_adds_contrast_for_flat_frames_and_leaves_wide_ones_alone():
+    ctx = ImageContext(name="x.NEF", path=None, meta={"iso": 400})  # type: ignore[arg-type]
+    ctx.before = _gradient_before(0.20, 0.50)  # flat midtones with plenty of shadow and highlight room
+    flat = tone.propose(ctx)
+    assert flat.agent == "tone@1" and flat.band == "apply" and not flat.route().review
+    assert 12 <= flat.params["tone"]["contrast"] <= tone.MAX_CONTRAST
+    ctx.before = _gradient_before(0.03, 0.92)  # already spanning darks to highlights
+    wide = tone.propose(ctx)
+    assert wide.params == {"tone": {"contrast": 0}} and not wide.changes
+
+
+def test_tone_respects_shadow_highlight_face_and_noise_limits():
+    # Tight shadows hold contrast back compared to floating shadows of similar spread.
+    ctx = ImageContext(name="x.NEF", path=None, meta={"iso": 400})  # type: ignore[arg-type]
+    ctx.before = _gradient_before(0.20, 0.50)
+    clean = tone.propose(ctx).params["tone"]["contrast"]
+
+    tight_shadows = _gradient_before(0.02, 0.42)
+    ctx.before = tight_shadows
+    assert tone.propose(ctx).params["tone"]["contrast"] < clean
+
+    # Clipped highlights and backlit shadow lift hold contrast back.
+    ctx.before = _gradient_before(0.20, 0.50)
+    assert tone.propose(ctx, shadows=25).params["tone"]["contrast"] < clean
+    bright = _gradient_before(0.35, 0.99)
+    bright[:, -60:] = 1.0
+    ctx.before = bright
+    assert tone.propose(ctx, highlight_compression=100).params["tone"]["contrast"] < clean
+
+    # Harshly lit or near-clipping faces hold contrast back compared to softly lit faces.
+    soft_face = _gradient_before(0.20, 0.50)
+    soft_face[60:180, 120:240] = float(cs.decode_srgb(np.array([0.45], dtype=np.float32))[0])
+    harsh_face = soft_face.copy()
+    harsh_face[60:180, 120:180] = float(cs.decode_srgb(np.array([0.18], dtype=np.float32))[0])
+    harsh_face[60:180, 180:240] = float(cs.decode_srgb(np.array([0.75], dtype=np.float32))[0])
+    face = Face((120 / 360, 60 / 240, 120 / 360, 120 / 240), 0.95, True, False)
+    ctx = ImageContext(name="x.NEF", path=None, meta={"iso": 400}, faces=[face])  # type: ignore[arg-type]
+    ctx.before = soft_face
+    soft_c = tone.propose(ctx).params["tone"]["contrast"]
+    ctx.before = harsh_face
+    harsh_c = tone.propose(ctx).params["tone"]["contrast"]
+    assert harsh_c < soft_c
+
+    # High effective ISO caps contrast to avoid amplifying shadow noise.
+    ctx = ImageContext(name="x.NEF", path=None, meta={"iso": 1600})  # type: ignore[arg-type]
+    ctx.before = _gradient_before(0.20, 0.50)
+    noisy_c = tone.propose(ctx, ev=1.5).params["tone"]["contrast"]  # effective ISO ~4525
+    assert noisy_c < clean
+
+    # Blank or nearly black frames abstain.
+    ctx.before = np.full((120, 180, 3), 0.0001, dtype=np.float32)
+    assert tone.propose(ctx).abstain
 
 
 # --- colour ------------------------------------------------------------------------------------------------------
@@ -490,6 +554,25 @@ def test_a_scene_gets_one_rendering_gain():
     assert evs[2] == pytest.approx(evs[0] - 1.0)  # twice the light captured: one stop less push
 
 
+def test_a_scene_harmonizes_contrast_without_exceeding_a_frames_headroom():
+    def frame(name: str, contrast: int, cap: float, conf: float = 0.85) -> harmonize.Frame:
+        p = Proposal(
+            "tone@1",
+            {"tone": {"contrast": contrast}},
+            conf,
+            "x",
+            as_shot={"tone": {"contrast": 0}},
+            evidence={"headroom_cap": cap},
+        )
+        return harmonize.Frame(name, 1, None, None, {}, tone=p)
+
+    frames = [frame("a", 16, 20.0), frame("b", 18, 22.0), frame("c", 16, 20.0), frame("d", 5, 6.0)]
+    assert harmonize.harmonize_tone(frames) == 1
+    out = {f.name: f.tone.params["tone"]["contrast"] for f in frames if f.tone}
+    assert out["a"] == out["b"] == out["c"] == 16
+    assert out["d"] == 6  # capped by its own headroom
+
+
 # --- QA ----------------------------------------------------------------------------------------------------------
 
 
@@ -497,11 +580,14 @@ def test_qa_finds_a_clipped_face_crushed_shadows_and_gamut():
     render = np.full((300, 450, 3), 0.2, dtype=np.float32)
     face = Face((0.4, 0.3, 0.2, 0.4), 0.9, True, False)
     render[90:210, 180:270] = 1.0
-    check = qa.face_check(render, [face], {"exposure": {"ev": 0.5}})
+    check = qa.face_check(render, [face], {"exposure": {"ev": 0.5}, "tone": {"contrast": 16}})
     assert not check.ok and check.fix["exposure"]["ev"] == pytest.approx(0.2)
+    assert check.fix["tone"]["contrast"] == 8
     dark = render.copy()
     dark[:60] = 0.0
-    assert not qa.shadow_check(dark, {}).ok
+    shadow = qa.shadow_check(dark, {"tone": {"contrast": 14}})
+    assert not shadow.ok and shadow.fix["tone"]["contrast"] == 4
+    assert "tone" not in qa.shadow_check(dark, {}).fix
     vivid = render.copy()
     vivid[:30, :, :] = [0.9, 0.0, 0.0]
     gamut = qa.gamut_check(vivid, {"color": {"vibrance": 20}})

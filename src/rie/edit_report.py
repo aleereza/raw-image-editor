@@ -78,7 +78,7 @@ def _metrics_html(m: dict[str, Any]) -> str:
         ("need no review", f"{m['no_review_share']:.0%} ({m['photos'] - m['review']} photos)"),
         ("scenes harmonized", str(m["scenes_harmonized"])),
     ]
-    for name in ("geometry", "white_balance", "exposure", "color", "baseline"):
+    for name in ("geometry", "white_balance", "exposure", "tone", "color", "baseline"):
         a = m[name]
         bands = ", ".join(f"{k} {v}" for k, v in sorted(a["bands"].items()))
         rows.append(
@@ -98,6 +98,14 @@ def _metrics_html(m: dict[str, Any]) -> str:
             "exposure",
             f"median {ex['ev_median']:+.2f} EV, range {ex['ev_range'][0]:+.2f} to {ex['ev_range'][1]:+.2f}; "
             f"renders with clipped faces {ex['clipped_faces_share']:.0%}",
+        )
+    )
+    tn = m["tone"]
+    rows.append(
+        (
+            "tone",
+            f"median contrast {tn['contrast_median']:+.1f}, range {tn['contrast_range'][0]:+d} to "
+            f"{tn['contrast_range'][1]:+d}",
         )
     )
     q = m["qa"]

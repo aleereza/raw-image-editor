@@ -74,8 +74,9 @@ def test_edit_folder_edits_real_nefs_and_writes_nothing_in_the_folder(tmp_path):
         assert photo.errors == []
         assert photo.before is not None and photo.before.is_file()
         assert photo.after is not None and photo.after.is_file()
-        assert set(photo.proposals) == {"geometry", "white_balance", "exposure", "color", "baseline"}
+        assert set(photo.proposals) == {"geometry", "white_balance", "exposure", "tone", "color", "baseline"}
         assert photo.params["tone"]["curve_mode"] == "perceptual"
+        assert isinstance(photo.params["tone"]["contrast"], int)
         assert photo.checks  # QA ran on the edited render
         parse(photo.recipe())
     data = json.loads((page.parent / "edits.json").read_text())

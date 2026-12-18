@@ -27,10 +27,11 @@ def test_read_sidecar_imports_changed_values_and_ignores_the_rating():
 
 
 def test_defaults_import_nothing_and_auto_values_are_marked():
-    text = "[General]\nRank=0\n[Exposure]\nAuto=true\nCompensation=0.6\n[White Balance]\nSetting=Auto\n"
+    text = "[General]\nRank=0\n[Exposure]\nAuto=true\nCompensation=0.6\nContrast=12\n[White Balance]\nSetting=Auto\n"
     info = sidecars.read_sidecar(text)
-    assert info.params == {"exposure": {"ev": 0.6}}
+    assert info.params == {"exposure": {"ev": 0.6}, "tone": {"contrast": 12}}
     assert info.provenance["exposure.ev"]["auto"] is True
+    assert info.provenance["tone.contrast"]["locked"] is True
     assert "White Balance: Auto" in info.unmodeled and "Exposure: auto levels" in info.unmodeled
 
 

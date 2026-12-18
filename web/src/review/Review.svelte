@@ -43,7 +43,7 @@
   let lab = $state(false);
   let help = $state(false);
   let jobs = $state<Job[]>([]);
-  let pending = $state({ ev: 0, warmth: 0, rotate: 0 });
+  let pending = $state({ ev: 0, warmth: 0, contrast: 0, rotate: 0 });
   let busy = $state(false);
   let rejecting = $state(false);
   let rejectMessage = $state("");
@@ -92,7 +92,10 @@
   const photoStyle = $derived.by(() => {
     const parts: string[] = [];
     if (!showBefore) {
-      parts.push(`filter: brightness(${Math.pow(2, (0.15 * pending.ev) / 2.2).toFixed(3)}) url(#warmth)`);
+      parts.push(
+        `filter: brightness(${Math.pow(2, (0.15 * pending.ev) / 2.2).toFixed(3)}) ` +
+          `contrast(${Math.max(0.2, 1 + 0.05 * pending.contrast).toFixed(3)}) url(#warmth)`,
+      );
     }
     const transforms: string[] = [];
     if (zoomedSize) {
@@ -263,12 +266,14 @@
   // waits for them, so it never overtakes a nudge made before it.
   let sending: Promise<void> = Promise.resolve();
 
-  function nudge(kind: "ev" | "warmth" | "rotate", steps: number) {
+  function nudge(kind: "ev" | "warmth" | "contrast" | "rotate", steps: number) {
     if (!current) return;
     if (pendingFor !== null && pendingFor !== current.id) flushNow();
     pendingFor = current.id;
     pending[kind] += steps;
-    setTab(kind === "ev" ? "exposure" : kind === "warmth" ? "white_balance" : "geometry");
+    setTab(
+      kind === "ev" ? "exposure" : kind === "warmth" ? "white_balance" : kind === "contrast" ? "tone" : "geometry",
+    );
     clearTimeout(timer);
     timer = setTimeout(flushNow, 450);
   }
@@ -278,16 +283,18 @@
     clearTimeout(timer);
     const id = pendingFor;
     const steps = { ...pending };
-    pending = { ev: 0, warmth: 0, rotate: 0 };
+    pending = { ev: 0, warmth: 0, contrast: 0, rotate: 0 };
     pendingFor = null;
-    if (id !== null && (steps.ev || steps.warmth || steps.rotate)) sending = sending.then(() => send(id, steps));
+    if (id !== null && (steps.ev || steps.warmth || steps.contrast || steps.rotate)) {
+      sending = sending.then(() => send(id, steps));
+    }
     return sending;
   }
 
-  async function send(id: number, steps: Record<"ev" | "warmth" | "rotate", number>) {
+  async function send(id: number, steps: Record<"ev" | "warmth" | "contrast" | "rotate", number>) {
     busy = true;
     try {
-      for (const kind of ["ev", "warmth", "rotate"] as const) {
+      for (const kind of ["ev", "warmth", "contrast", "rotate"] as const) {
         if (steps[kind]) replace(await reviewApi.nudge(id, kind, steps[kind]));
       }
       message = "Re-rendered.";
@@ -480,6 +487,10 @@
       "\\": () => (showBefore = !showBefore),
       "[": () => nudge("ev", -1),
       "]": () => nudge("ev", 1),
+      "-": () => nudge("contrast", -1),
+      "=": () => nudge("contrast", 1),
+      _: () => nudge("contrast", -3),
+      "+": () => nudge("contrast", 3),
       ",": () => nudge("warmth", -1),
       ".": () => nudge("warmth", 1),
       "<": () => nudge("warmth", -5),

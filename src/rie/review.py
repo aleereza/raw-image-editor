@@ -36,12 +36,14 @@ AGENT_GROUP = {
     "geometry": "geometry",
     "wb": "white_balance",
     "exposure": "exposure",
+    "tone": "tone",
     "color": "color",
     "baseline": "detail",
 }
 NUDGES = {
     "ev": ("exposure", "ev", 0.15),
     "warmth": ("white_balance", "temperature_k", 10.0),  # mired per step; positive is warmer
+    "contrast": ("tone", "contrast", 5.0),
     "rotate": ("geometry", "rotate_deg", 0.1),
 }
 # The measurements the review page shows beside an agent's reason (the noise agent's ISO and the lens it found, on
@@ -423,7 +425,7 @@ def change(conn: sqlite3.Connection, image_id: int, values: dict[str, dict[str, 
 
 
 def nudge(conn: sqlite3.Connection, image_id: int, kind: str, steps: int) -> int:
-    """Exposure, warmth or rotation by `steps` steps (negative: darker, cooler, clockwise)."""
+    """Exposure, warmth, contrast or rotation by `steps` steps (negative: darker, cooler, less contrast, clockwise)."""
     if kind not in NUDGES:
         raise ReviewError(f"unknown nudge {kind!r}; known: {', '.join(NUDGES)}")
     group, name, step = NUDGES[kind]
@@ -438,7 +440,12 @@ def nudge(conn: sqlite3.Connection, image_id: int, kind: str, steps: int) -> int
                 raise ReviewError("no white balance to start from; edit the folder first")
             temp, green = camera
         mired = max(wbmodel.mired(temp) - step * steps, 15.0)
-        values = {"white_balance": {"temperature_k": round(wbmodel.from_mired(mired)), "tint": round(green, 4)}}
+        values: dict[str, dict[str, Any]] = {
+            "white_balance": {"temperature_k": round(wbmodel.from_mired(mired)), "tint": round(green, 4)}
+        }
+    elif kind == "contrast":
+        value = max(-100, min(100, round(float(current.get(name, 0)) + step * steps)))
+        values = {group: {name: value}}
     else:
         value = round(float(current.get(name, 0.0)) + step * steps, 3)
         values = {group: {name: value}}
@@ -472,7 +479,21 @@ def apply_proposal(conn: sqlite3.Connection, image_id: int, group: str) -> int:
 
 
 def reset(conn: sqlite3.Connection, image_id: int, group: str) -> int:
-    """Back to as shot for one group (white balance, exposure, geometry, colour), locked so the agents leave it."""
+    """Back to as shot for one group (white balance, exposure, tone contrast, geometry, colour), locked."""
+    if group == "tone":
+        with catalog.transaction(conn):
+            _version, recipe = load_recipe(conn, image_id)
+            params, provenance = recipe.setdefault("params", {}), recipe.setdefault("provenance", {})
+            tone = params.setdefault("tone", {})
+            key = "tone.contrast"
+            old = tone.get("contrast")
+            _record(conn, image_id, key, old, 0, (provenance.get(key) or {}).get("source"), "reset")
+            tone["contrast"] = 0
+            provenance[key] = {"source": SOURCE_OWNER, "locked": True, "action": "reset"}
+            recipe["params"] = {g: v for g, v in params.items() if v}
+            version = save_recipe(conn, image_id, recipe, SOURCE_OWNER)
+            conn.execute("UPDATE edits SET updated_at = ? WHERE image_id = ?", (catalog.now(), image_id))
+        return version
     as_shot: dict[str, dict[str, Any]] = {
         "white_balance": {"as_shot": True},
         "exposure": {"ev": 0.0, "highlight_compression": 0, "shadows": 0},
@@ -480,7 +501,7 @@ def reset(conn: sqlite3.Connection, image_id: int, group: str) -> int:
         "color": {"vibrance": 0, "saturation": 0},
     }
     if group not in as_shot:
-        raise ReviewError(f"cannot reset {group!r}; one of {', '.join(as_shot)}")
+        raise ReviewError(f"cannot reset {group!r}; one of {', '.join((*as_shot, 'tone'))}")
     with catalog.transaction(conn):
         _version, recipe = load_recipe(conn, image_id)
         params, provenance = recipe.setdefault("params", {}), recipe.setdefault("provenance", {})

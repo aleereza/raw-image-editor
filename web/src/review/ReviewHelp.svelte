@@ -9,6 +9,7 @@
     ["\\", "toggle before (as shot) / after (edited)"],
     ["Z", "zoom in / fit (drag or scroll to pan)"],
     ["[  ]", "exposure −/+ 0.15 EV (Shift+click button: ±0.45 EV)"],
+    ["-  =  /  _  +", "contrast −/+ 5 (±15 with _ + or Shift+click button)"],
     [",  .  /  <  >", "cooler / warmer (±10 mired, or ±50 mired with < >)"],
     ["{  }", "turn clockwise / counter-clockwise (±0.1°; 0.5° buttons on panel)"],
     ["1 – 7", "open a tab: white balance, exposure, tone, colour, straighten, lens, noise"],
@@ -36,9 +37,9 @@
     {#if tab === "guide"}
       <h3>An exception queue, not a manual editor</h3>
       <p>
-        Every kept photo is edited automatically (straightening, white balance, exposure, colour and noise reduction),
-        harmonized across each scene, and checked by QA. Most photos should need nothing from you: this page puts the
-        uncertain ones first so you can skim, nudge or fix them, and export.
+        Every kept photo is edited automatically (straightening, white balance, exposure, contrast, colour and noise
+        reduction), harmonized across each scene, and checked by QA. Most photos should need nothing from you: this page
+        puts the uncertain ones first so you can skim, nudge or fix them, and export.
       </p>
 
       <h3>Top bar</h3>
@@ -105,9 +106,10 @@
       </table>
       <p>
         Then the agent's value when <kbd>A</kbd> would change something, and Claude's change: what it asked for, what
-        it gave and why. <b>Tone</b> comes from the look (its curve is drawn beside it), and Claude may change its
-        contrast. <b>Lens</b> shows the lens and what lensfun has data for; the base profile applies the lens
-        corrections. <b>Noise</b> shows the noise reduction the agent chose for the effective ISO.
+        it gave and why. <b>Tone</b> combines the look's curve (drawn beside it) with the tone agent's per-photo
+        contrast, and Claude may adjust contrast too. <b>Lens</b> shows the lens and what lensfun has data for; the base
+        profile applies the lens corrections. <b>Noise</b> shows the noise reduction the agent chose for the effective
+        ISO.
       </p>
       <p>
         Under the tab, <b>History</b> lists every version of the photo's recipe, newest first: when it was made, who
@@ -120,21 +122,22 @@
 
       <h3>Buttons</h3>
       <dl>
-        <dt>Nudges <kbd>[</kbd> <kbd>]</kbd> <kbd>,</kbd> <kbd>.</kbd> <kbd>{"{"}</kbd> <kbd>{"}"}</kbd></dt>
+        <dt>Nudges <kbd>[</kbd> <kbd>]</kbd> <kbd>-</kbd> <kbd>=</kbd> <kbd>,</kbd> <kbd>.</kbd> <kbd>{"{"}</kbd> <kbd>{"}"}</kbd></dt>
         <dd>
-          Exposure (±0.15 EV), cooler/warmer (±10 mired; <kbd>&lt;</kbd> <kbd>&gt;</kbd> for ±50 mired) and turn
-          (±0.1°, plus ±0.5° buttons; <kbd>Shift</kbd>+click any nudge button for larger steps). Their buttons are on
-          their own tabs; the keys work from any tab and open it. The preview updates at once roughly in the browser,
-          and RawTherapee swaps in the real render a moment after you pause. Any other key or button sends a nudge
-          you just made first, so it acts on the nudged photo.
+          Exposure (±0.15 EV), contrast (±5; <kbd>_</kbd> <kbd>+</kbd> for ±15), cooler/warmer (±10 mired; <kbd>&lt;</kbd>
+          <kbd>&gt;</kbd> for ±50 mired) and turn (±0.1°, plus ±0.5° buttons; <kbd>Shift</kbd>+click any nudge button for
+          larger steps). Their buttons are on their own tabs; the keys work from any tab and open it. The preview
+          updates at once roughly in the browser, and RawTherapee swaps in the real render a moment after you pause. Any
+          other key or button sends a nudge you just made first, so it acts on the nudged photo.
         </dd>
         <dt>Apply <kbd>A</kbd> · Reset <kbd>R</kbd> · Lock <kbd>L</kbd> · Scene <kbd>S</kbd></dt>
         <dd>
           Act on the open tab. When an agent left a suggestion unapplied (as shot or halfway), <kbd>A</kbd> applies
           its full value in one key. Every nudge, apply or reset locks that group so future edit runs keep your
           choice. <kbd>S</kbd> copies that group to every other photo in the same scene and re-renders them in the
-          background. Tone, lens and noise have no as-shot values to reset to, and lens has no per-photo settings
-          yet, so the buttons that do nothing there are greyed out.
+          background. Reset on <b>Tone</b> sets contrast back to 0 and keeps the look's curve; lens and noise have no
+          as-shot values to reset to, and lens has no per-photo settings yet, so the buttons that do nothing there are
+          greyed out.
         </dd>
         <dt>Look lab <kbd>G</kbd></dt>
         <dd>

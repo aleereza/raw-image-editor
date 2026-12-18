@@ -85,12 +85,30 @@ def test_a_nudge_locks_the_value_records_the_override_and_versions_the_recipe(co
     review.nudge(conn, image, "warmth", 1)
     _, recipe = review.load_recipe(conn, image)
     assert recipe["params"]["white_balance"]["temperature_k"] == round(1e6 / (200 - 10))  # warmer: fewer mired
-    assert conn.execute("SELECT COUNT(*) FROM recipe_history WHERE image_id = ?", (image,)).fetchone()[0] == 3
+    review.nudge(conn, image, "contrast", 2)
+    _, recipe = review.load_recipe(conn, image)
+    assert recipe["params"]["tone"]["contrast"] == 10
+    assert recipe["provenance"]["tone.contrast"] == {"source": review.SOURCE_OWNER, "locked": True, "action": "nudge"}
+    review.nudge(conn, image, "contrast", 40)
+    _, recipe = review.load_recipe(conn, image)
+    assert recipe["params"]["tone"]["contrast"] == 100  # clamped to RawTherapee's range
+    assert conn.execute("SELECT COUNT(*) FROM recipe_history WHERE image_id = ?", (image,)).fetchone()[0] == 5
     assert review.no_override_share(conn, folder) == 0.0
 
 
 def test_reset_and_lock(conn, folder):
     image = _photo(conn, folder, "DSC_0001.NEF")
+    review.change(
+        conn,
+        image,
+        {"tone": {"curve": [[0, 0], [0.46, 0.56], [1, 1]], "curve_mode": "perceptual", "contrast": 14}},
+        "nudge",
+    )
+    review.reset(conn, image, "tone")
+    _, recipe = review.load_recipe(conn, image)
+    assert recipe["params"]["tone"]["contrast"] == 0
+    assert recipe["params"]["tone"]["curve"] == [[0, 0], [0.46, 0.56], [1, 1]]  # keeps the look's curve
+    assert recipe["provenance"]["tone.contrast"]["locked"] is True
     review.reset(conn, image, "white_balance")
     _, recipe = review.load_recipe(conn, image)
     assert recipe["params"]["white_balance"] == {"as_shot": True}
@@ -163,9 +181,9 @@ def test_edit_store_nudge_and_export_twice_through_fileops_only(tmp_path, cfg, c
     run_id = review.store_run(conn, run)
     rows = review.edits_of_folder(conn, folder_id)
     assert len(rows) == 1 and rows[0]["has_before"] and rows[0]["has_after"]
-    assert {p["agent"].split("@")[0] for p in rows[0]["proposals"]} >= {"wb", "exposure", "geometry"}
+    assert {p["agent"].split("@")[0] for p in rows[0]["proposals"]} >= {"wb", "exposure", "tone", "geometry"}
     image = rows[0]["id"]
-    assert conn.execute("SELECT COUNT(*) FROM proposals WHERE run_id = ?", (run_id,)).fetchone()[0] == 5
+    assert conn.execute("SELECT COUNT(*) FROM proposals WHERE run_id = ?", (run_id,)).fetchone()[0] == 6
     target = shoot / target_name(nef.name)
     with guard.watch(shoot) as seen:
         first = export_folder(conn, cfg, folder_id, workers=1)
