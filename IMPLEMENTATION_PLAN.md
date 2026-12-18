@@ -590,6 +590,8 @@ There is one export: a full-size JPEG per kept photo, written to `jpg/` inside t
 - Re-exporting after an edit first moves the old JPEG to the drive's trash, then writes the new one (§3.5).
 - Resizing for messaging apps or social media is left to those apps.
 
+For a touch-up the owner requests directly, the assistant renders the photo with its current app settings, applies the retouch locally, and saves a separate full-size `jpg/<photo_stem>_retouched.jpg` through the same file-operations module (ADR 0037).
+
 ---
 
 ## 7. Tech stack

@@ -17,6 +17,7 @@ This repository holds the code and documentation of an AI-assisted RAW photo wor
 - Spikes and integration tests work on read-only copies in `~/.cache/rie/samples/` (set `RIE_SAMPLE_NEF` or `RIE_SAMPLES` to use others), never on the drive and never in the repository.
 - Never commit photos, previews, renders, face crops, burst sheets or other derived images. Never put people's names into tracked files, tests or commit messages; shoot folder names often contain them. Use roles ("the child") and placeholders such as `/path/to/shoot/DSC_0001.NEF`.
 - Nothing about who people are is computed. Claude sees only downscaled previews and burst sheets.
+- For an owner-requested photo touch-up, use the app's full-resolution render path with the photo's current saved recipe, including the owner's choices in Review. Retouch that render locally, verify it, and save it through `rie.fileops` as `jpg/<photo_stem>_retouched.jpg` in the original shoot folder (ADR 0037).
 
 ## Keep the repository general
 
