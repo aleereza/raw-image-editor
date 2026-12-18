@@ -367,15 +367,15 @@ def test_white_balance_follows_c5_as_far_as_its_spread_allows(monkeypatch):
 def test_geocalib_turns_a_photo_without_lines(monkeypatch):
     ctx = ImageContext(name="x.NEF", path=None, meta={"focal_length": 35.0})  # type: ignore[arg-type]
     ctx.before = np.full((800, 1200, 3), 0.2, dtype=np.float32)  # no lines at all
-    monkeypatch.setattr(geometry, "gravity_estimate", lambda ctx: gravity.Gravity(1.4, 0.6, 2.0, 2340.0))
+    monkeypatch.setattr(geometry, "gravity_estimate", lambda ctx: gravity.Gravity(1.4, 1.1, 2.0, 2340.0))
     p = geometry.propose(ctx)
-    assert p.agent == "geometry@5" and p.evidence["lines"] == "none" and p.evidence["source"] == "geocalib"
+    assert p.agent == "geometry@6" and p.evidence["lines"] == "none" and p.evidence["source"] == "geocalib"
     assert p.params == {"geometry": {"rotate_deg": 1.4}}
     assert p.band == "apply" and not p.route().review  # applied automatically (ADR 0017)
     ctx.faces = [Face(box=(0.35, 0.3, 0.3, 0.4), score=0.95, confirmed=True, cut_off=False)]
     assert geometry.propose(ctx).band == "conservative"  # a portrait's tilt may be deliberate
     ctx.faces = []
-    monkeypatch.setattr(geometry, "gravity_estimate", lambda ctx: gravity.Gravity(1.4, 1.6, 2.0, None))
+    monkeypatch.setattr(geometry, "gravity_estimate", lambda ctx: gravity.Gravity(1.4, 1.101, 2.0, None))
     unsure = geometry.propose(ctx)
     assert unsure.abstain and "GeoCalib is unsure" in unsure.rationale
 
@@ -388,7 +388,7 @@ def test_geocalib_confirms_a_cautious_roll_from_level_lines(monkeypatch):
     monkeypatch.setattr(geometry, "gravity_estimate", lambda ctx: gravity.Gravity(2.1, 0.5, 0.0, None))
     confirmed = geometry.propose(ctx)
     assert confirmed.band == "apply" and confirmed.params["geometry"]["rotate_deg"] == pytest.approx(2.0, abs=0.15)
-    # Between GEOCALIB_SURE (1.0) and GEOCALIB_CONFIRM (3.0): confirms agreeing lines (ADR 0020).
+    # Between the standalone and confirmation cutoffs: confirms agreeing lines (ADR 0020).
     monkeypatch.setattr(geometry, "gravity_estimate", lambda ctx: gravity.Gravity(2.1, 2.2, 0.0, None))
     assert geometry.propose(ctx).band == "apply"
     # Above GEOCALIB_CONFIRM: too noisy to confirm even when agreeing.

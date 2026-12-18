@@ -1,4 +1,4 @@
-"""Geometry agent v5: straightening (plan §4.5, ADRs 0017, 0020 and 0021).
+"""Geometry agent v6: straightening (plan §4.5, ADRs 0017, 0020, 0021 and 0035).
 
 Line segments (OpenCV's LSD) on the as-shot render, which RawTherapee has already corrected for lens distortion,
 feed length-weighted histograms of how far near-horizontal and near-vertical lines lean. Verticals far from the
@@ -36,7 +36,7 @@ from . import gravity
 from .context import Face, ImageContext
 from .proposal import APPLY, Proposal
 
-VERSION = "geometry@5"
+VERSION = "geometry@6"
 MIN_ROLL, MAX_ROLL = 0.2, 8.0  # degrees (plan §4.5)
 WINDOW = 10.0  # degrees around horizontal and vertical that count as lines to straighten by
 BANDWIDTH = 0.15  # degrees, kernel of the lean histogram
@@ -49,7 +49,7 @@ AGREE_AXES = 0.5  # degrees within which horizontals and verticals agree
 ACT_ON = ("both", "horizontals")  # the line evidence the agent turns a photo on
 SINGLE_FACTOR = 0.7  # confidence factor for horizontals alone (both kinds agreeing: 0.95)
 FACE_DOMINANT = 0.06  # a trusted face larger than this share of the frame makes the photo a portrait
-GEOCALIB_SURE = 1.0  # degrees of roll uncertainty up to which GeoCalib's roll is acted on alone (ADR 0017)
+GEOCALIB_SURE = 1.1  # degrees of roll uncertainty up to which GeoCalib's roll is acted on alone (ADR 0035)
 GEOCALIB_CONFIRM = 3.0  # degrees of uncertainty up to which GeoCalib confirms agreeing lines (ADR 0020)
 GEOCALIB_CONFIDENCE = 0.9  # confidence of a roll from GeoCalib alone, or of a cautious roll GeoCalib confirms
 PORTRAIT_FACTOR = 0.6  # a portrait's tilt is often deliberate
