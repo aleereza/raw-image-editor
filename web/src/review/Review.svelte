@@ -527,6 +527,7 @@
     undo: () => void undoLast(),
     restore: (version) => void restoreVersion(version),
     seen: markReviewed,
+    reject: () => void rejectCurrent(),
   };
 
   onMount(() => {
@@ -600,14 +601,6 @@
       >
         {data.claude_runs?.edit?.state === "paused" ? "Resume Claude polish" : "Claude polish"}
       </button>
-      {#if current}
-        <button
-          class="reject-photo"
-          onclick={rejectCurrent}
-          disabled={busy || rejecting || !!activeJob}
-          title="Reject the selected photo and move it to the drive's trash"
-        >{rejecting ? "Moving…" : "Reject photo…"}</button>
-      {/if}
       <button class="primary" onclick={startExport} disabled={busy || rejecting || !!activeJob || !data.edits.length} title="Write full-size JPEGs into jpg/">
         Export {data.exports.count ? `(${data.exports.count} done)` : ""}
       </button>
@@ -705,6 +698,7 @@
             {tab}
             scene={current.scene !== null ? sceneNumbers.get(current.scene) : undefined}
             busy={busy || rejecting}
+            rejectDisabled={!!activeJob}
             {zoom}
             {message}
             {act}
@@ -744,7 +738,6 @@
   .folder { color: var(--muted); margin-right: 8px; }
   .grow { flex: 1; }
   button.on { border-color: var(--accent); background: rgba(106, 162, 255, 0.15); }
-  .reject-photo { color: var(--reject); }
   .job { flex: none; padding: 4px 12px; background: var(--panel); color: var(--muted); }
   .error { flex: none; padding: 6px 12px; color: var(--reject); }
   .feedback { flex: none; padding: 6px 12px; color: var(--muted); }

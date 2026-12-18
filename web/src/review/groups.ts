@@ -62,6 +62,7 @@ export interface PanelActions {
   undo: () => void;
   restore: (version: number) => void; // go back to a version of the history
   seen: () => void;
+  reject: () => void;
 }
 
 const AGENT_GROUP: Record<string, Group> = Object.fromEntries(

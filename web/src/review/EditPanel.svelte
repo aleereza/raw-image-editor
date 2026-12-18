@@ -37,6 +37,7 @@
     tab,
     scene,
     busy,
+    rejectDisabled,
     zoom,
     message,
     act,
@@ -46,6 +47,7 @@
     tab: Group;
     scene: number | undefined;
     busy: boolean;
+    rejectDisabled: boolean;
     zoom: boolean;
     message: string;
     act: PanelActions;
@@ -145,7 +147,13 @@
   <div class="head">
     <div class="name">
       <strong title={edit.name}>{edit.name}</strong>
-      <button class="hide" onclick={onhide} title="Hide this panel; the Panel button in the top bar brings it back">
+      <button
+        class="reject-photo"
+        onclick={run(act.reject)}
+        disabled={busy || rejectDisabled}
+        title="Reject the selected photo and move it to the drive's trash"
+      >Reject</button>
+      <button onclick={onhide} title="Hide this panel; the Panel button in the top bar brings it back">
         Hide
       </button>
     </div>
@@ -400,7 +408,8 @@
   .head { flex: none; padding: 8px 10px 6px; display: flex; flex-direction: column; gap: 2px; }
   .name { display: flex; align-items: center; gap: 8px; }
   .name strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hide { padding: 2px 8px; font-size: 12px; }
+  .name button { flex: none; padding: 2px 8px; font-size: 12px; }
+  .reject-photo { color: var(--reject); }
   .meta { color: var(--muted); font-size: 12px; }
   .reasons { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 1px; max-height: 92px; overflow-y: auto; }
   .reason {

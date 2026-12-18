@@ -9,7 +9,7 @@ An unwanted frame can make it through culling and only stand out on the edited p
 
 ## Decision
 
-**Reject photo…** in Review names the selected file for confirmation. It moves the original, any paired camera JPEG and their RawTherapee sidecars through the same `rie.fileops` path as Done culling. The review strip removes the photo and advances to the next photo in the current filter, or to the previous one at the end. Full-size copies in `jpg/` are outside the culling file set.
+**Reject** beside **Hide** in the edit panel names the selected file for confirmation. It moves the original, any paired camera JPEG and their RawTherapee sidecars through the same `rie.fileops` path as Done culling. The review strip removes the photo and advances to the next photo in the current filter, or to the previous one at the end. Full-size copies in `jpg/` are outside the culling file set.
 
 The catalog records the owner's reject and, when there is an existing culling outcome, updates it for the next training run. The folders page's **Restore rejects** and the single-photo restore API use the same trash log. Restoring brings the photo back as a keep with its edit history.
 
