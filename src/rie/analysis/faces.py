@@ -42,9 +42,14 @@ LONG_LENS_MM = 85.0
 CROP_FACES = 3  # faces the second look may find in one crop (ADR 0012)
 EYES_INSIDE = 1.15  # a found face belongs to a box when both irises lie inside the box grown by this factor
 SAME_FACE = 0.25  # two boxes read one face when their irises are closer than this share of the eye distance
-VERSION = "faces@2"
+VERSION = "faces@4"
 # MediaPipe face mesh: iris centres (refined landmarks), one per eye.
 IRIS = (468, 473)
+# In the same order as IRIS. Walk each lid from the outer corner to the inner corner and back.
+EYE_OUTLINES = (
+    (33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246),
+    (263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466),
+)
 
 
 class FaceModelsMissing(RuntimeError):
@@ -65,6 +70,9 @@ class Face:
     pitch: float | None = None
     roll: float | None = None
     eyes: list[list[float]] = field(default_factory=list)  # iris centres, normalized
+    # Used only in the worker. The catalog keeps the resulting squares and scores.
+    eye_outlines: list[list[tuple[float, float]]] = field(default_factory=list)
+    iris_rims: list[list[tuple[float, float]]] = field(default_factory=list)
 
     @property
     def cut_off(self) -> bool:
@@ -72,7 +80,7 @@ class Face:
         return x < 0.003 or y < 0.003 or x + w > 0.997 or y + h > 0.997
 
     def to_json(self) -> dict[str, Any]:
-        out = {k: v for k, v in self.__dict__.items() if v is not None}
+        out = {k: v for k, v in self.__dict__.items() if v is not None and k not in ("eye_outlines", "iris_rims")}
         out["cut_off"] = self.cut_off
         return out
 
@@ -196,6 +204,14 @@ class FaceAnalyzer:
             yaw, pitch, roll = euler_degrees(np.asarray(result.facial_transformation_matrixes[k]))
             face.yaw, face.pitch, face.roll = round(yaw, 1), round(pitch, 1), round(roll, 1)
         face.eyes = [[round(px, 4), round(py, 4)] for px, py in found[k]]
+        points = result.face_landmarks[k]
+
+        def upright(i: int) -> tuple[float, float]:
+            return (x0 + points[i].x * side) / w, (y0 + points[i].y * side) / h
+
+        face.eye_outlines = [[upright(i) for i in outline] for outline in EYE_OUTLINES]
+        # The four landmarks after each iris centre trace its rim, with opposite points two places apart.
+        face.iris_rims = [[upright(i) for i in range(c + 1, c + 5)] for c in IRIS]
         return True
 
     def _one_per_face(self, img: np.ndarray, faces: list[Face]) -> list[Face]:

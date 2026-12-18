@@ -28,9 +28,11 @@ from typing import Any
 
 import numpy as np
 
-from .sharpness import SharpnessMap, best_blur, region
+from .faces import Face
+from .sharpness import SharpnessMap, best_blur, iris_edge_blur, region
 
-VERSION = "focus@1"
+VERSION = "focus@3"
+EYE_REJECT_BELOW = 34  # maximum iris edge score, calibrated on read-only samples (ADR 0034)
 SHARP = 1.0  # blur (half-resolution pixels) at or below which the subject counts as sharp; provisional
 SOFT = 1.8  # blur above which a soft subject is a technical failure on its own; provisional
 MISSED_RATIO = 0.6  # background blur below this share of the subject's blur means focus landed elsewhere
@@ -164,6 +166,65 @@ def face_blur(sharp: SharpnessMap, face: dict[str, Any]) -> float | None:
     return None if b is None else round(b, 3)
 
 
+def soft_eyes(score: int | None) -> bool:
+    """Only a measured maximum can trigger the eye-focus rule. Zero is a valid measurement."""
+    return type(score) is int and 0 <= score < EYE_REJECT_BELOW
+
+
+def measured_eye_score(result: dict[str, Any]) -> int | None:
+    """Earlier eye scores measured a different feature and must not use this cutoff."""
+    return result.get("eye_score") if result.get("version") == VERSION else None
+
+
+def measure_eyes(
+    green: np.ndarray, sharp: SharpnessMap, faces: list[Face], jpeg_size: tuple[int, int]
+) -> list[dict[str, Any]]:
+    """One square and iris-edge score per confirmed eye, in upright preview coordinates (ADR 0034).
+
+    The D7100's JPEG covers the centre of the visible raw, leaving a 9 x 5 px border at half size. A JPEG-only
+    photo already matches. For a reduced preview, use normalized coordinates on the full analysis plane.
+    """
+    h, w = green.shape
+    jw, jh = jpeg_size
+    if 0 <= w - jw <= 32 and 0 <= h - jh <= 32:
+        x0, y0 = (w - jw) // 2, (h - jh) // 2
+        green = green[y0 : y0 + jh, x0 : x0 + jw]
+        h, w = green.shape
+
+    measurements = []
+    for idx, face in enumerate(faces):
+        for centre, outline, rim in zip(face.eyes, face.eye_outlines, face.iris_rims, strict=True):
+            points = np.asarray(outline) * (w, h)
+            iris = np.asarray(centre) * (w, h)
+            span = float(np.linalg.norm(points[0] - points[8]))
+            x, y = (points.max(axis=0) + points.min(axis=0)) / 2
+            side = max(1.0, span * 1.15)
+            eye = {
+                "face": idx,
+                "x": round(float(x / w), 6),
+                "y": round(float(y / h), 6),
+                "side": round(side / w, 6),
+                "score": None,
+            }
+            measurements.append(eye)
+            # A small, cut-off or implausible eye can be located but cannot support a reliable measurement.
+            if span < 16 or np.linalg.norm(iris - (x, y)) > span / 2:
+                continue
+            if np.any(points < 0) or np.any(points >= (w, h)):
+                continue
+            radius = round(side / 2) + 10
+            left, top = max(0, round(x) - radius), max(0, round(y) - radius)
+            crop = green[top : round(y) + radius, left : round(x) + radius]
+            origin = (left, top)
+            edge = iris_edge_blur(crop, points - origin, iris - origin, np.asarray(rim) * (w, h) - origin, sharp.noise)
+            if edge is not None:
+                width, iris_radius = edge
+                # The natural iris-to-white transition spans more pixels in a close-up.
+                blur = width / max(1.0, iris_radius / 15)
+                eye["score"] = round(100 / (1 + blur**2))
+    return measurements
+
+
 @dataclass
 class FocusResult:
     verdict: str
@@ -176,10 +237,12 @@ class FocusResult:
     motion: float = 0.0  # median anisotropy in the subject region
     handheld_ratio: float | None = None  # exposure time over the handheld limit
     face_blur: list[float | None] = field(default_factory=list)
+    eye_scores: list[dict[str, Any]] = field(default_factory=list)
     reason: str = ""
 
     def to_json(self) -> dict[str, Any]:
-        return {"version": VERSION, **self.__dict__}
+        scores = (eye["score"] for eye in self.eye_scores if eye["score"] is not None)
+        return {"version": VERSION, **self.__dict__, "eye_score": max(scores, default=None)}
 
 
 def inspect(

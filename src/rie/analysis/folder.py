@@ -17,6 +17,7 @@ from .. import catalog
 from ..scan.exif import timestamp
 from . import burst as burst_mod
 from . import exposure, grouping
+from . import focus as focus_mod
 
 VERSION = f"{grouping.VERSION}+{burst_mod.VERSION}"
 
@@ -93,6 +94,7 @@ def _inputs(conn: sqlite3.Connection, ids: list[int]) -> dict[int, burst_mod.Fra
             image_id=i,
             faces=faces[i],
             subject_blur=f.get("subject_blur"),
+            eye_score=focus_mod.measured_eye_score(f),
             verdict=f.get("verdict", "unknown"),
             clip_high=float(look.get("clip_high", 0.0)),
             clip_low=float(look.get("clip_low", 0.0)),

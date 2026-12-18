@@ -310,6 +310,13 @@
     ui.zoom = !ui.zoom;
   }
 
+  function toggleOverlay(mode: "heat" | "eyes") {
+    if (!current) return;
+    const enable = ui.mode === "grid" || ui.overlay !== mode;
+    if (ui.mode === "grid") ui.mode = "loupe";
+    ui.overlay = enable ? mode : null;
+  }
+
   // Everything the culling page can do; the keys below and the action panel both call these.
   const act: CullActions = {
     keep: () => {
@@ -347,14 +354,8 @@
     zoom: () => {
       if (current) toggleZoom(current);
     },
-    focusMap: () => {
-      if (!current) return;
-      if (ui.mode !== "grid") ui.heat = !ui.heat;
-      else {
-        ui.mode = "loupe";
-        ui.heat = true;
-      }
-    },
+    focusMap: () => toggleOverlay("heat"),
+    eyeFocus: () => toggleOverlay("eyes"),
     compare: () => {
       if (!current) return;
       if (ui.mode === "compare") ui.mode = "loupe"; // the selected frame
@@ -440,6 +441,7 @@
       u: act.clear,
       z: act.zoom,
       m: act.focusMap,
+      e: act.eyeFocus,
       c: act.compare,
       a: act.acceptPick,
       d: act.timings,

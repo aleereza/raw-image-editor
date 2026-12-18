@@ -11,9 +11,8 @@ least two frames, except faces far smaller than the burst's main faces (stranger
   as half;
 - smiles add a small bonus, and blur, motion, clipped highlights and a dark frame (ADR 0018) cost points.
 
-Frames without people score on the subject's sharpness relative to the burst's sharpest frame. Every weight here
-is a first guess (plan §9: no threshold without a golden-set number); the personal model learns the owner's own
-weighting from their picks.
+Frames without people score on the subject's sharpness relative to the burst's sharpest frame. Frames below
+the eye-focus cutoff rank behind the others (ADR 0033).
 """
 
 from __future__ import annotations
@@ -23,7 +22,9 @@ import statistics
 from dataclasses import dataclass, field
 from typing import Any
 
-VERSION = "burst@3"
+from . import focus
+
+VERSION = "burst@4"
 CLOSED_ABSOLUTE = 0.75  # blink score that counts as closed eyes in a frame with nothing to compare against
 CLOSED_RELATIVE = 0.3  # how much worse than the person's best frame, with at least CLOSED_FLOOR, means closed
 CLOSED_FLOOR = 0.5
@@ -45,6 +46,7 @@ class FrameInput:
     clip_high: float = 0.0
     clip_low: float = 0.0
     exposure: str | None = None  # "very dark", "dark" or None (rie.analysis.exposure)
+    eye_score: int | None = None
 
 
 @dataclass
@@ -206,13 +208,20 @@ def rank_burst(frames: list[FrameInput]) -> list[FrameRank]:
         out.score = round(score, 4)
         ranks.append(out)
 
-    order = sorted(ranks, key=lambda r: (-r.score, r.position))
+    # A failed frame must not cause a better-focused sibling to be discarded as its duplicate.
+    def sort_key(r: FrameRank) -> tuple[bool, float, int]:
+        return focus.soft_eyes(frames[r.position - 1].eye_score), -r.score, r.position
+
+    order = sorted(ranks, key=sort_key)
     for rank, r in enumerate(order, start=1):
         r.rank = rank
     best = order[0]
     total_people = len(people_tracks)
     for r in ranks:
         issues = []
+        eye_score = frames[r.position - 1].eye_score
+        if focus.soft_eyes(eye_score):
+            issues.append(f"sharpest eye {eye_score}/100")
         if r.closed_eyes:
             issues.append(f"{r.closed_eyes} of {total_people} blinking" if total_people > 1 else "eyes closed")
         if r.looking_away:
@@ -239,6 +248,6 @@ def rank_burst(frames: list[FrameInput]) -> list[FrameRank]:
 
 def rank_gap(ranks: list[FrameRank], image_id: int) -> float:
     """How far a frame's score is below the burst's best (0 for the best frame)."""
-    best = max(r.score for r in ranks)
+    best = min(ranks, key=lambda r: r.rank).score
     mine = next(r.score for r in ranks if r.image_id == image_id)
     return 0.0 if best <= 0 else max(0.0, (best - mine) / best)

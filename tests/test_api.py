@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from rie import catalog, config
+from rie.analysis.focus import VERSION as FOCUS_VERSION
 from rie.api import app as api_app
 from rie.api.app import create_app
 from rie.cull import actions, piles
@@ -68,6 +69,24 @@ def test_status_folders_and_photos(env):
         ("DSC_0002.NEF", "auto_keep", "sharp"),
     ]
     assert client.get("/").status_code == 200
+
+
+def test_eye_focus_on_photo_list_and_analysis_including_older_rows(env):
+    _cfg, conn, client, _shoot, _top = env
+    eye = {"face": 0, "x": 0.41, "y": 0.3, "side": 0.08, "score": 0}
+    conn.execute(
+        "UPDATE analyses SET result = ? WHERE image_id = 1 AND kind = 'focus'",
+        (json.dumps({**SOFT, "version": "focus@2", "eye_score": 0, "eye_scores": [eye]}),),
+    )
+    conn.execute(
+        "UPDATE analyses SET result = ? WHERE image_id = 2 AND kind = 'focus'",
+        (json.dumps({**SHARP, "version": FOCUS_VERSION, "eye_score": 0, "eye_scores": [eye]}),),
+    )
+    old, new = client.get("/api/folders/1/photos").json()
+    assert old["focus"]["eye_score"] is None and old["focus"]["eye_scores"] is None
+    assert client.get("/api/photos/1/analysis").json()["focus"]["eye_score"] is None
+    for data in (new, client.get("/api/photos/2/analysis").json()):
+        assert data["focus"]["eye_score"] == 0 and data["focus"]["eye_scores"] == [eye]
 
 
 def test_a_new_build_shows_at_the_next_reload(tmp_path, monkeypatch):

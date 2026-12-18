@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -158,6 +159,89 @@ def sharpness_map(green: np.ndarray) -> SharpnessMap:
         anisotropy=aniso.astype(np.float32),
         noise=noise_fine,
     )
+
+
+@lru_cache(maxsize=8)
+def _edge_templates(half: int) -> tuple[np.ndarray, np.ndarray]:
+    """Unit vectors for blurred step edges at several widths and subpixel positions."""
+    widths = (0.4, 0.55, 0.7, 0.85, 1, 1.15, 1.3, 1.5, 1.75, 2, 2.3, 2.7, 3.2, 3.7, 4.3, 5, 6, 7, 8, 10)
+    positions = (-1, -0.5, 0, 0.5, 1)
+    edges = np.asarray(
+        [
+            [math.erf((x - centre) / (math.sqrt(2) * width)) for x in range(-half, half + 1)]
+            for width in widths
+            for centre in positions
+        ],
+        dtype=np.float32,
+    )
+    edges -= edges.mean(axis=1, keepdims=True)
+    return np.repeat(widths, len(positions)), edges / np.linalg.norm(edges, axis=1, keepdims=True)
+
+
+def iris_edge_blur(
+    green: np.ndarray, lid: np.ndarray, centre: np.ndarray, rim: np.ndarray, noise: float
+) -> tuple[float, float] | None:
+    """Estimate the edge width and iris radius in half-resolution pixels (ADR 0034).
+
+    Sample across the visible sides of an ellipse at the iris-sclera boundary. Fit Gaussian edge spread profiles
+    to dark-to-light transitions inside the lid opening and take the median of the credible fits.
+    """
+    across, vertical = (rim[:2] - rim[2:]) / 2
+    radius = math.hypot(*across)
+    if radius < 6 or abs(across[0] * vertical[1] - across[1] * vertical[0]) < radius**2 / 4:
+        return None
+
+    eye = np.zeros(green.shape, np.uint8)
+    cv2.fillPoly(eye, [np.rint(lid).astype(np.int32)], 1)
+    eye = cv2.erode(eye, np.ones((3, 3), np.uint8))  # leave a margin for pixel interpolation
+    rays = min(64, round(1.2 * radius))
+    angle = np.linspace(-0.6, 0.6, rays)[:, None]
+    a, b = np.cos(angle), np.sin(angle)
+    points = a * across + b * vertical
+    tangent = a * vertical - b * across
+    normals = tangent[:, ::-1] * (-1.0, 1.0)
+    inward = (normals * points).sum(axis=1) < 0
+    normals[inward] *= -1
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+
+    half = min(10, max(3, round(0.17 * radius)))
+    search = min(22, max(2, round(0.32 * radius)))
+    positions = np.arange(-search - half, search + half + 1)
+    offsets = points[:, None, :] + normals[:, None, :] * positions[None, :, None]
+    coords = (centre + np.concatenate((offsets, -offsets))).astype(np.float32)
+    raw = cv2.remap(green, coords, None, cv2.INTER_LINEAR)
+    visible = (cv2.remap(eye, coords, None, cv2.INTER_NEAREST) > 0) & (raw < 0.94)
+
+    # Smooth along each side of the iris to reduce noise without smoothing across the edge.
+    shape = (2, rays, len(positions))
+    weights = visible.reshape(shape).transpose(1, 2, 0).astype(np.float32)
+    values = np.sqrt(raw + OFFSET).reshape(shape).transpose(1, 2, 0)
+    weighted = cv2.GaussianBlur(values * weights, (1, 5), sigmaX=0, sigmaY=1)
+    support = cv2.GaussianBlur(weights, (1, 5), sigmaX=0, sigmaY=1)
+    signal = (weighted / np.maximum(support, 1e-6)).transpose(2, 0, 1).reshape(raw.shape)
+
+    # Search near the predicted rim for the strongest sustained rise, then fit the transition's width.
+    size = 2 * half + 1
+    valid = np.lib.stride_tricks.sliding_window_view(visible, size, axis=1).all(axis=2)
+    c = np.arange(half, half + 2 * search + 1)
+    rise = signal[:, c + 1] + signal[:, c + 2] - signal[:, c - 2] - signal[:, c - 1]
+    peak = np.argmax(np.where(valid, rise, -np.inf), axis=1)
+    indices = peak[:, None] + np.arange(size)
+    profiles = np.take_along_axis(signal, indices, axis=1)
+    contrast = profiles[:, -2:].mean(axis=1) - profiles[:, :2].mean(axis=1)
+    usable = valid.any(axis=1) & (contrast > 6 * math.sqrt(noise))
+    profiles = profiles[usable]
+    need = max(4, (2 * rays) // 10)
+    if len(profiles) < need:
+        return None
+
+    profiles -= profiles.mean(axis=1, keepdims=True)
+    widths, templates = _edge_templates(half)
+    matches = profiles @ templates.T
+    fit = matches.max(axis=1) > 0.93 * np.linalg.norm(profiles, axis=1)
+    if np.count_nonzero(fit) < need:
+        return None
+    return float(np.median(widths[matches[fit].argmax(axis=1)])), radius
 
 
 def region(values: np.ndarray, box: tuple[float, float, float, float]) -> np.ndarray:

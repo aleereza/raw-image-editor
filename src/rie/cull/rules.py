@@ -1,9 +1,9 @@
-"""The rule-based sort (`rules@5`): a suggestion, kind, confidence and reason per photo, from the local checks.
+"""The rule-based sort (`rules@6`): a suggestion, kind, confidence and reason per photo, from the local checks.
 
 In order of precedence:
 
 1. Technical failures: an almost black, mostly blown or very dark frame, a clearly soft, shaken or motion-blurred
-   subject, or a clearly missed focus.
+   subject, a clearly missed focus, or every measured eye below the focus threshold (ADR 0033).
 2. A missed focus on faces far from a sharp AF point, which may be on purpose, and a dark frame that an edit may or
    may not rescue (technical, as suggestions only).
 3. A near-duplicate of a better frame of its burst (duplicates).
@@ -28,7 +28,7 @@ from typing import Any
 
 from ..analysis import exposure, focus
 
-MODEL = "rules@5"
+MODEL = "rules@6"
 
 
 @dataclass
@@ -117,6 +117,10 @@ def suggest(
     dark = exposure.look_verdict(look)
     if dark == "very dark":  # before focus: a frame this dark has too little signal to judge its focus by
         return Suggestion("reject", "technical", 0.9, exposure.reason(look) or dark, f)
+    eye_score = focus.measured_eye_score(focus_result)
+    if focus.soft_eyes(eye_score):
+        reason = f"sharpest eye scores {eye_score}/100, below {focus.EYE_REJECT_BELOW}"
+        return Suggestion("reject", "technical", 0.85, reason, f)
     if blur is not None and verdict in BLUR_VERDICTS:
         if blur >= focus.SOFT:
             return Suggestion("reject", "technical", 0.85, focus_result.get("reason") or verdict, f)

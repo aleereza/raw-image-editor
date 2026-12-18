@@ -2,6 +2,7 @@
   import { urls } from "../lib/api";
   import { burstCounts, markOf, scenesOf, ui, type Tile } from "../lib/state.svelte";
   import Badges from "./Badges.svelte";
+  import EyeScore from "./EyeScore.svelte";
   import Mark from "./Mark.svelte";
 
   let {
@@ -51,9 +52,12 @@
             ondblclick={() => onopen(tile, p.id)}
             title={p.reason ?? p.name}
           >
-            <img src={urls.thumb(p)} alt={p.name} loading={(order.get(tile.key) ?? 0) < 60 ? "eager" : "lazy"} decoding="async" />
-            <span class="corner"><Mark mark={tile.mark} /></span>
-            <Badges photo={p} />
+            <span class="preview">
+              <img src={urls.thumb(p)} alt={p.name} loading={(order.get(tile.key) ?? 0) < 60 ? "eager" : "lazy"} decoding="async" />
+              <span class="corner"><Mark mark={tile.mark} /></span>
+              <Badges photo={p} />
+            </span>
+            <EyeScore photo={p} />
             {#if burst}
               <span class="dots" title="{tile.frames.length} frames: {burstCounts(tile.frames)}">
                 {#if tile.frames.length <= DOTS}
@@ -78,9 +82,10 @@
   .scene-head { font-size: 12px; margin: 4px 2px 0; }
   .tiles { display: flex; flex-wrap: wrap; gap: 14px 8px; padding-top: 12px; }
   .tile {
-    position: relative; height: 160px; padding: 0; border: 2px solid transparent; border-radius: 6px;
-    background: #000; display: flex; align-items: center; justify-content: center; scroll-margin: 36px 0 12px;
+    position: relative; padding: 0; border: 2px solid transparent; border-radius: 6px;
+    background: #000; display: flex; flex-direction: column; align-items: center; scroll-margin: 36px 0 12px;
   }
+  .preview { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 156px; }
   .tile img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; border-radius: 4px; }
   .tile.active { border-color: var(--accent); }
   /* A burst: the edges of two more photos behind it. */

@@ -6,3 +6,12 @@ export function blurColour(blur: number, alpha = 0.45): string {
   const g = Math.round(t < 0.5 ? 220 : 220 - (t - 0.5) * 2 * 190);
   return `rgba(${r}, ${g}, 60, ${alpha})`;
 }
+
+export function eyeColour(score: number | null): string {
+  if (score == null) return "#b5b5bf";
+  if (score >= 80) return "#57e198";
+  if (score >= 60) return "#b5d96b";
+  if (score >= 40) return "#ffd15f";
+  if (score >= 20) return "#ffa153";
+  return "#ff716e";
+}

@@ -32,6 +32,7 @@ export interface CullActions {
   open: () => void; // Enter: from the grid, a single photo's loupe or a burst's compare; elsewhere, back to the grid
   zoom: () => void;
   focusMap: () => void;
+  eyeFocus: () => void;
   compare: () => void;
   acceptPick: () => void;
   back: () => void;
@@ -108,7 +109,7 @@ export const ui = $state({
   photos: [] as Photo[],
   filter: null as Filter | null, // null: every photo
   currentId: null as number | null,
-  heat: false,
+  overlay: null as "heat" | "eyes" | null,
   zoom: false,
   help: false,
   debug: false,
@@ -121,14 +122,16 @@ export const ui = $state({
   panel: storedPanel(), // the action panel on the right
 });
 
-const analyses = new Map<number, Promise<Analysis>>();
+// A folder refresh replaces the photo objects. Discard any analysis fetched while the worker was still
+// finding eyes, even when the file hash and photo id are the same.
+const analyses = new WeakMap<Photo, Promise<Analysis>>();
 
-export function analysisFor(id: number): Promise<Analysis> {
-  let hit = analyses.get(id);
+export function analysisFor(photo: Photo): Promise<Analysis> {
+  let hit = analyses.get(photo);
   if (!hit) {
-    hit = api.analysis(id);
-    analyses.set(id, hit);
-    hit.catch(() => analyses.delete(id));
+    hit = api.analysis(photo.id);
+    analyses.set(photo, hit);
+    hit.catch(() => analyses.delete(photo));
   }
   return hit;
 }

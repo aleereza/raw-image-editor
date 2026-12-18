@@ -1,5 +1,6 @@
 <script lang="ts">
   import { blurColour } from "../lib/focus";
+  import { ui } from "../lib/state.svelte";
   import Mark from "./Mark.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
@@ -21,6 +22,7 @@
     ["U", "a photo: clear; a burst: clear every frame", "clear your decision", "clear this frame"],
     ["A", "accept the app's pick for the burst", "the same", "the same"],
     ["M", "focus map, in the loupe", "focus map, faces and AF point", "toggle focus maps on all frames"],
+    ["E", "eye scores in the loupe", "toggle eye scores, including at 100%", "toggle eye scores on all frames"],
     ["Z", "100% on the eyes or AF point, in the loupe", "100% on the eyes or AF point; drag or scroll to move", "100%, in the loupe"],
     ["D", "flip and zoom timings", "the same", "the same"],
     ["?", "this guide", "the same", "the same"],
@@ -89,11 +91,18 @@
       <p>Opened from the grid, the loupe and burst compare walk through the folder in shooting order: a single photo shows in the loupe and a burst in burst compare, which opens by itself when the walk reaches the burst. <kbd>←</kbd> <kbd>→</kbd> go photo by photo, and through a burst frame by frame, entering it at its first frame going forward and at its last going back. <kbd>↑</kbd> <kbd>↓</kbd>, <kbd>N</kbd> and <kbd>PgUp</kbd> <kbd>PgDn</kbd> go to the previous or next photo or burst, the next one still to decide and the next scene, the same in both. In compare, double-click a frame or press <kbd>C</kbd> to open it in the loupe, or press <kbd>Z</kbd> for 100% zoom. There <kbd>←</kbd> <kbd>→</kbd> go on frame by frame until the walk reaches another burst. <kbd>Esc</kbd> goes back to the grid.</p>
 
       <h3>Burst compare <kbd>C</kbd></h3>
-      <p>Every frame of the burst side by side, each with its mark and its problems ("eyes closed, 85% as sharp as the sharpest frame"). Each person seen in at least two frames has a row of close-ups aligned under the frames. The badges show whether the eyes are open, the smile score and the blur at the eyes (lower is sharper). Faces seen in only one frame, or small in the background, fold away under Other faces.</p>
+      <p>Each frame has its mark and any problems. Each person seen in at least two frames has a row of close-ups aligned under the frames. The badges show whether the eyes are open, the smile score and each eye's focus score from left to right. Older analyses show blur instead, where lower is sharper. Faces seen in only one frame, or small in the background, fold away under Other faces.</p>
       <p><kbd>G</kbd> picks a frame: it is kept, and the burst's open frames become your rejects. Frames you kept stay kept, so <kbd>G</kbd> on another frame keeps it too; to move the keep instead, press <kbd>F</kbd> on the frame you kept before. Frames the app already rejects on its own keep the app's mark; Done culling rejects them anyway. Compare stays on the frame so you see the result: <kbd>→</kbd> goes on through the frames and past the last one, and <kbd>↓</kbd> skips to the next photo or burst.</p>
 
       <h3>The bottom bar</h3>
       <p>The file (<span class="muted">+ JPG</span> when the camera's JPEG is paired with it), its mark in words ("kept by you", "rejected by the app", "to decide"), then the app's suggestion, such as <b class="reject">reject</b> <span class="muted">(technical, 92% reject)</span>, and its reason. The kind says why: <b>technical</b> (focus or exposure), <b>duplicates</b> (almost the same as a better frame), <b>eyes</b>, <b>expression</b> (not the burst's best moment, or "best of 7") or <b>composition</b> (a face cut by the edge). The percentage is how likely you are to reject it. On the right: the frame's place in its burst and the app's rank for it ("burst #3/7, rank 2"), the exposure, and <span class="badge">RT edits</span> when RawTherapee already has edits for the photo; they are kept. For a frame of a burst, a second line gives every frame's mark: "#2 kept by you; #1 rejected by the app; #3, #4 rejected by you".</p>
+
+      <h3>Eyes in focus <kbd>E</kbd></h3>
+      <p>Each photo shows its sharpest measured eye out of 100. The score comes from the visible border between the iris and the white of the eye. Higher means sharper. A burst tile shows the score of the frame on display. An ellipsis means analysis is running. A dash means the app could not measure a clear iris border or has no analysis yet.</p>
+      {#if ui.status?.eye_reject_below}
+        <p>When the best measured eye scores below <b>{ui.status.eye_reject_below}</b>, the app suggests rejecting the photo, even if a different detail is sharp. With technical decisions set to automatic, the photo goes to Rejected by the app. <kbd>G</kbd> keeps it. Photos without a measured eye follow the other checks.</p>
+      {/if}
+      <p>Press <kbd>E</kbd> to see a square and score for each eye. From the grid this opens the displayed frame in the loupe. In compare it covers every full frame. Use <kbd>Z</kbd> to check the eyes at 100%. Press <kbd>E</kbd> again to clear the squares or <kbd>M</kbd> to switch maps.</p>
 
       <h3>Focus map <kbd>M</kbd></h3>
       <p>In burst compare, <kbd>M</kbd> toggles a focus map on every photo in the top row. The face close-ups stay clear. From the grid, <kbd>M</kbd> opens the selected photo in the loupe with its map on.</p>

@@ -120,6 +120,20 @@ def test_piles_follow_the_trust_dial():
     assert piles.pile_for("keep", "technical", 0.1, modes) == "auto_keep"
 
 
+@pytest.mark.parametrize("burst", [{}, {"size": 2, "rank": 1}, {"size": 2, "rank": 2, "closed_eyes": 1}])
+def test_low_eye_score_is_a_technical_reject_even_on_a_sharp_frame(burst):
+    for score in (0, focus.EYE_REJECT_BELOW - 1):
+        s = rules.suggest({}, {**SHARP, "version": focus.VERSION, "eye_score": score}, burst, LOOK, [], {})
+        assert (s.decision, s.kind) == ("reject", "technical")
+        assert f"{score}/100" in s.reason and str(focus.EYE_REJECT_BELOW) in s.reason
+        assert piles.pile_for(s.decision, s.kind, s.reject_probability, {"technical": "automatic"}) == "auto_reject"
+    for score in (None, focus.EYE_REJECT_BELOW, 100):
+        s = rules.suggest({}, {**SHARP, "version": focus.VERSION, "eye_score": score}, burst, LOOK, [], {})
+        assert s.reason == rules.suggest({}, SHARP, burst, LOOK, [], {}).reason
+    earlier = rules.suggest({}, {**SHARP, "version": "focus@2", "eye_score": 0}, burst, LOOK, [], {})
+    assert earlier.reason == rules.suggest({}, SHARP, burst, LOOK, [], {}).reason
+
+
 # --- a folder in the catalog ---------------------------------------------------------------------------------------
 
 
@@ -494,6 +508,30 @@ def call_on(conn, burst_id, best, ranking, rejects, reason=CALL.reason, folder_i
 
 def stored_features(conn, table="suggestions"):
     return {i: json.loads(f) for i, f in conn.execute(f"SELECT image_id, features FROM {table}")}
+
+
+def test_eye_cutoff_wins_over_model_and_burst_pick_and_respects_trust_and_manual_keep(folder, monkeypatch):
+    _cfg, conn, _shoot, _top = folder
+    conn.execute(
+        "UPDATE analyses SET result = ? WHERE image_id IN (2, 4) AND kind = 'focus'",
+        (json.dumps({**SHARP, "version": focus.VERSION, "eye_score": 10}),),
+    )
+    call_on(conn, 1, 4, [4, 3, 5], [3, 5])
+    monkeypatch.setattr(model_mod, "active_model", lambda _conn: ("model:1", object()))
+    monkeypatch.setattr(model_mod, "predict", lambda _clf, rows: [0.01] * len(rows))
+    piles.sort_folder(conn, 1)
+    for i in (2, 4):
+        assert tuple(pile_of(conn, i)) == ("auto_reject", "reject", "technical")
+    assert tuple(conn.execute("SELECT model, probability FROM suggestions WHERE image_id = 4").fetchone()) == (
+        rules.MODEL,
+        0.925,
+    )
+    actions.set_decision(conn, 2, "keep")
+    calls = {r.image_id: r.final for r in actions.final_calls(conn, 1)}
+    assert calls[2] == "keep" and calls[4] == "reject"
+    piles.set_trust(conn, "technical", "suggest")
+    piles.sort_folder(conn, 1)
+    assert tuple(pile_of(conn, 4)) == ("your_call", "reject", "technical")
 
 
 def test_claudes_features_come_from_its_call_on_the_burst():

@@ -186,7 +186,13 @@ def sort_folder(conn: sqlite3.Connection, folder_id: int) -> SortStats:
         )
         for item, s, p, call in zip(inputs, suggestions, probabilities, burst_calls, strict=True):
             decision, kind, reason = s.decision, s.kind, s.reason
-            if active is not None and (p >= 0.5) != (decision == "reject"):
+            source = stats.model
+            if focus.soft_eyes(focus.measured_eye_score(item["focus"])):
+                # The owner's eye cutoff takes priority over model predictions and burst picks (ADR 0033).
+                # Technical trust still controls automation, and an explicit keep wins at Done culling.
+                source, p, call = rules.MODEL, s.reject_probability, None
+                pile = pile_for(decision, kind, p, modes)
+            elif active is not None and (p >= 0.5) != (decision == "reject"):
                 # The model disagrees with the rules: the owner decides, told what each thinks.
                 decision = "reject" if p >= 0.5 else "keep"
                 reason = f"your model would {decision} this ({p:.0%} reject); the checks say {s.decision}: {s.reason}"
@@ -217,7 +223,7 @@ def sort_folder(conn: sqlite3.Connection, folder_id: int) -> SortStats:
                     kind,
                     round(p, 4),
                     reason,
-                    stats.model,
+                    source,
                     catalog.dumps({k: (None if v != v else v) for k, v in s.features.items()}),
                     now,
                 ),

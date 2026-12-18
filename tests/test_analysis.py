@@ -109,6 +109,100 @@ def smap_from(blur: np.ndarray, anisotropy: float = 1.0, direction: float = 0.0)
 FACE = {"box": [0.4, 0.2, 0.2, 0.3], "eyes": [[0.45, 0.3], [0.55, 0.3]]}
 
 
+def eye_face(width=384, height=216, span=80):
+    found = faces.Face([0, 0, 1, 1], 0.9, "whole", confirmed=True)
+    for x in (0.25, 0.75):
+        found.eyes.append([x, 0.5])
+        found.eye_outlines.append(
+            [
+                (x - span / (2 * width) * np.cos(a), 0.5 + span / (6 * height) * np.sin(a))
+                for a in np.arange(16) * np.pi / 8
+            ]
+        )
+        found.iris_rims.append(
+            [
+                (x + span * np.cos(a) / (4 * width), 0.5 - span * np.sin(a) / (4 * height))
+                for a in np.arange(4) * np.pi / 2
+            ]
+        )
+    return found
+
+
+@pytest.mark.parametrize("size", [(384, 216), (216, 384)])
+def test_eye_scores_measure_the_two_eyes_independently_and_use_the_sharpest_in_the_photo(size):
+    w, h = size
+    green = np.full((h, w), 0.5, np.float32)
+    for x in (w // 4, 3 * w // 4):
+        cv2.circle(green, (x, h // 2), 20, 0.12, -1)
+    green[:, : w // 2] = cv2.GaussianBlur(green[:, : w // 2], (0, 0), 2.6)
+    # Same centred crop as the raw, with a different size border for each orientation.
+    padded = np.pad(green, ((5, 5), (9, 9)) if w > h else ((9, 9), (5, 5)), mode="edge")
+    smap = sharpness.sharpness_map(padded)
+    measured = focus.measure_eyes(padded, smap, [eye_face(w, h), eye_face(w, h, 8)], size)
+    left, right, *tiny = measured
+    assert (left["x"], right["x"], right["y"]) == (0.25, 0.75, 0.5)
+    assert right["side"] * w == pytest.approx(92, abs=0.001)
+    assert 10 < left["score"] < focus.EYE_REJECT_BELOW < 80 < right["score"] <= 100
+    assert all(e["score"] is None and e["face"] == 1 for e in tiny)
+    result = focus.inspect(smap, [], {}, 1)
+    assert result.to_json()["eye_score"] is None
+    result.eye_scores = [*tiny, left, right, {**left, "face": 2, "score": 99}]
+    assert result.to_json()["eye_score"] == 99
+    result.eye_scores = [*tiny, {**left, "score": 0}]
+    assert result.to_json()["eye_score"] == 0
+
+
+def test_eye_measurements_ignore_noise_clipping_and_detail_outside_the_lids():
+    green = np.full((216, 384), 0.2, np.float32)
+    cv2.circle(green, (96, 108), 6, 1.0, -1)
+    green[70:74, :] = 0.7  # a sharp brow inside the square
+    for image in (green, np.random.default_rng(8).normal(0.2, 0.01, green.shape).astype(np.float32)):
+        measured = focus.measure_eyes(image, sharpness.sharpness_map(image), [eye_face()], (384, 216))
+        assert [eye["score"] for eye in measured] == [None, None]
+
+
+def test_flash_reflection_inside_the_iris_does_not_decide_eye_focus():
+    # The same small reflection on a sharp or a soft iris. Only its brightness changes (ADR 0034).
+    y, x = np.indices((100, 100))
+    angle = np.arange(16) * np.pi / 8
+    lid = np.column_stack((50 + 38 * np.cos(angle), 50 + 15 * np.sin(angle)))
+    rim = np.asarray([(70, 50), (50, 30), (30, 50), (50, 70)])
+    edge = np.where((x - 50) ** 2 + (y - 50) ** 2 <= 20**2, 0.02, 0.12).astype(np.float32)
+    glint = np.exp(-0.5 * ((x - 55) ** 2 + (y - 46) ** 2)).astype(np.float32)
+
+    def scores(sigma):
+        eye = cv2.GaussianBlur(edge, (0, 0), sigma)
+        result = []
+        for peak in (0.0, 0.4, 0.8, 0.946, 0.966, 0.97, 1.0):
+            measurement = sharpness.iris_edge_blur(
+                np.maximum(eye, peak * glint), lid, np.asarray([50, 50]), rim, noise=1e-5
+            )
+            assert measurement is not None
+            width, radius = measurement
+            result.append(round(100 / (1 + (width * 15 / radius) ** 2)))
+        return result
+
+    sharp, soft = scores(0.5), scores(2.6)
+    assert max(sharp) - min(sharp) <= 5
+    assert max(soft) - min(soft) <= 5
+    assert max(soft) < focus.EYE_REJECT_BELOW < min(sharp)
+    closed_lid = (lid - 50) * (1, 0.1) + 50
+    assert sharpness.iris_edge_blur(edge, closed_lid, np.asarray([50, 50]), rim, noise=1e-5) is None
+
+
+def test_low_eye_focus_cannot_make_another_frame_the_duplicate_of_a_failed_frame():
+    ranks = burst.rank_burst(
+        [
+            burst.FrameInput(1, [], 0.1, eye_score=focus.EYE_REJECT_BELOW - 1),
+            burst.FrameInput(2, [], 0.6, eye_score=focus.EYE_REJECT_BELOW),
+            burst.FrameInput(3, [], 0.9, eye_score=None),
+        ]
+    )
+    assert [r.rank for r in ranks] == [3, 1, 2]
+    assert burst.rank_gap(ranks, 2) == 0
+    assert "sharpest eye" in ranks[0].reason
+
+
 def test_sharp_eyes_are_sharp():
     blur = np.full((30, 40), 2.0)
     blur[6:12, 16:24] = 0.4  # around the eyes
@@ -463,6 +557,12 @@ def test_open_folder_analyses_and_groups_a_burst_reading_only(tmp_path):
     assert result.analysis is not None and (result.analysis.done, result.analysis.failed) == (2, 0)
     assert result.groups is not None and (result.groups.bursts, result.groups.in_bursts) == (1, 2)
     assert conn.execute("SELECT COUNT(*) FROM faces").fetchone()[0] >= 4
+    for row in conn.execute("SELECT result FROM analyses WHERE kind = 'focus'"):
+        measured = catalog.loads(row[0])
+        scores = [e["score"] for e in measured["eye_scores"] if e["score"] is not None]
+        assert len(scores) >= 2 and max(scores) == measured["eye_score"]
+    again = open_folder(conn, cfg, shoot, workers=1)
+    assert again.analysis and (again.analysis.done, again.analysis.skipped) == (0, 2)
     results = [catalog.loads(r[0]) for r in conn.execute("SELECT result FROM analyses WHERE kind = 'burst'")]
     assert results and all(isinstance(r["person_tracks"], list) for r in results)
     hashes = [r[0] for r in conn.execute("SELECT content_hash FROM images")]

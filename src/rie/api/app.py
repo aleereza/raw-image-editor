@@ -27,6 +27,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .. import catalog, learning, locations, safety
 from ..analysis.faces import models_available
+from ..analysis.focus import EYE_REJECT_BELOW, measured_eye_score
+from ..analysis.focus import VERSION as FOCUS_VERSION
 from ..assistant import bursts as claude_bursts
 from ..config import REPO_ROOT, Config
 from ..cull import actions, piles
@@ -188,6 +190,7 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
             "space": space,
             "trash_autoempty": findings,
             "face_models": models_available(),
+            "eye_reject_below": EYE_REJECT_BELOW,
             "photos_root": str(cfg.paths.photos) if cfg.paths.photos else None,
             "claude": {"enabled": cfg.claude.enabled, "model": cfg.claude.model},
             "pending_taste_proposals": pending_taste,
@@ -426,6 +429,8 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
                         "blur": focus.get("subject_blur"),
                         "subject": focus.get("subject"),
                         "reason": focus.get("reason"),
+                        "eye_score": measured_eye_score(focus),
+                        "eye_scores": focus.get("eye_scores") if focus.get("version") == FOCUS_VERSION else None,
                     },
                     "faces": r["faces"],
                     "closed": burst.get("closed_eyes", 0),
@@ -535,6 +540,8 @@ def create_app(cfg: Config, *, start_jobs: bool = True) -> FastAPI:
             for r in conn.execute("SELECT * FROM faces WHERE image_id = ? ORDER BY idx", (image_id,))
         ]
         focus = results.get("focus", {})
+        if focus.get("version") != FOCUS_VERSION:
+            focus = {**focus, "eye_scores": None, "eye_score": None}
         recipe = conn.execute("SELECT recipe FROM recipes WHERE image_id = ?", (image_id,)).fetchone()
         sidecar = conn.execute(
             "SELECT s.unmodeled, s.rank, s.in_trash FROM sidecars s JOIN images i ON i.folder_id = s.folder_id "

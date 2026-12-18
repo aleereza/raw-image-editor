@@ -1,7 +1,10 @@
 <script lang="ts">
   import { urls, type Analysis, type Face, type Photo } from "../lib/api";
   import { analysisFor, burstOf, markOf, markText, ui } from "../lib/state.svelte";
+  import { eyeColour } from "../lib/focus";
   import FocusMap from "./FocusMap.svelte";
+  import EyeMap from "./EyeMap.svelte";
+  import EyeScore from "./EyeScore.svelte";
   import Mark from "./Mark.svelte";
 
   let { photo, onselect, onopen }: { photo: Photo; onselect: (id: number) => void; onopen: (p: Photo) => void } = $props();
@@ -31,9 +34,13 @@
   }
 
   $effect(() => {
+    let stale = false;
     for (const frame of frames) {
-      if (!analyses[frame.id]) analysisFor(frame.id).then((a) => (analyses = { ...analyses, [frame.id]: a }));
+      analysisFor(frame).then((a) => {
+        if (!stale && analyses[frame.id] !== a) analyses = { ...analyses, [frame.id]: a };
+      });
     }
+    return () => { stale = true; };
   });
 
   // One row per face track the landmarker read, one column per frame. The people the burst's ranking counts come
@@ -92,11 +99,14 @@
       >
         <div class="shot">
           <img bind:this={shots[frame.id]} src={urls.screen(frame)} alt={frame.name} />
-          {#if ui.heat && shots[frame.id] && analyses[frame.id]}
+          {#if ui.overlay === "heat" && shots[frame.id] && analyses[frame.id]}
             <FocusMap image={shots[frame.id]} analysis={analyses[frame.id]} />
+          {:else if ui.overlay === "eyes" && shots[frame.id] && frame.focus.eye_scores?.length}
+            <EyeMap image={shots[frame.id]} eyes={frame.focus.eye_scores} />
           {/if}
           <span class="corner"><Mark {mark} size={20} /></span>
         </div>
+        <EyeScore photo={frame} />
         <div class="label">
           <b>#{frame.burst.position}</b>
           <span class="said">{markText(mark)}</span>
@@ -117,13 +127,23 @@
         {@const face = faceOf(frame, track)}
         <div class="cell" class:active={frame.id === photo.id}>
           {#if face}
+            {@const measured = frame.focus.eye_scores?.filter((eye) => eye.face === face.idx).sort((a, b) => a.x - b.x)}
             <div class="portrait">
               <img src={urls.face(frame.id, face.idx, frame.v)} alt="face, frame {frame.burst.position}" loading="lazy" style:scale={faceZoom(frame, face)} />
             </div>
             <div class="face-badges">
               <span class="badge {eyes(face).cls}">{eyes(face).text}</span>
               {#if face.smile !== null}<span class="badge">smile {Math.round(face.smile * 100)}%</span>{/if}
-              {#if face.sharpness !== null}<span class="badge" title="blur at the eyes (lower is sharper)">blur {face.sharpness.toFixed(2)}</span>{/if}
+              {#if measured?.length}
+                <span class="badge eye-pair" title="Eye focus from left to right, out of 100">
+                  Focus
+                  {#each measured as eye}
+                    <b style:color={eyeColour(eye.score)}>{eye.score ?? "—"}</b>
+                  {/each}
+                </span>
+              {:else if face.sharpness !== null}
+                <span class="badge" title="blur at the eyes (lower is sharper)">blur {face.sharpness.toFixed(2)}</span>
+              {/if}
             </div>
           {:else}
             <span class="muted">not found</span>
@@ -149,7 +169,7 @@
   {/if}
   <p class="hint muted">
     <kbd>←</kbd><kbd>→</kbd> frame, then on past the burst · <kbd>↑</kbd><kbd>↓</kbd> photo or burst · <kbd>N</kbd> next to decide · <kbd>G</kbd> keep
-    it and reject the open frames · <kbd>F</kbd> reject · <kbd>U</kbd> clear · <kbd>M</kbd> focus maps · <kbd>C</kbd> or double-click: this frame in the loupe · <kbd>Esc</kbd> back to the grid
+    it and reject the open frames · <kbd>F</kbd> reject · <kbd>U</kbd> clear · <kbd>M</kbd> focus maps · <kbd>E</kbd> eye focus · <kbd>C</kbd> or double-click: this frame in the loupe · <kbd>Esc</kbd> back to the grid
   </p>
 </div>
 
@@ -173,6 +193,7 @@
   .portrait { width: min(100%, clamp(220px, 30vh, 360px)); aspect-ratio: 1; overflow: hidden; }
   .portrait img { width: 100%; height: 100%; object-fit: contain; display: block; }
   .face-badges { padding: 4px; display: flex; justify-content: center; gap: 3px; flex-wrap: wrap; }
+  .eye-pair { display: inline-flex; gap: 5px; font-variant-numeric: tabular-nums; }
   .others { margin-top: 10px; }
   .others summary { cursor: pointer; font-size: 12px; }
   .hint { margin-top: 10px; }

@@ -3,6 +3,14 @@
 export type Pile = "your_call" | "auto_reject" | "auto_keep";
 export type Decision = "keep" | "reject" | null;
 
+export interface Eye {
+  face: number;
+  x: number;
+  y: number;
+  side: number; // fraction of the upright photo's width
+  score: number | null;
+}
+
 export interface Photo {
   id: number;
   name: string;
@@ -29,7 +37,14 @@ export interface Photo {
     issues: string[];
     claude?: { best: number | null; is_best: boolean; reject: boolean; reason: string; source: string } | null;
   };
-  focus: { verdict: string | null; blur: number | null; subject: string | null; reason: string | null };
+  focus: {
+    verdict: string | null;
+    blur: number | null;
+    subject: string | null;
+    reason: string | null;
+    eye_score: number | null;
+    eye_scores: Eye[] | null;
+  };
   faces: number;
   closed: number;
   away: number;
@@ -85,6 +100,7 @@ export interface Status {
   space: { trash_files: number; trash_bytes: number; free_bytes: number; total_bytes: number; low: boolean; text: string } | null;
   trash_autoempty: string[];
   face_models: boolean;
+  eye_reject_below: number;
   photos_root: string | null;
   claude?: { enabled: boolean; model: string };
   pending_taste_proposals?: number;

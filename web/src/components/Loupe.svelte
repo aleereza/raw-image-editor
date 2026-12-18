@@ -5,6 +5,8 @@
   import { analysisFor, ui } from "../lib/state.svelte";
   import { blurColour } from "../lib/focus";
   import FocusMap from "./FocusMap.svelte";
+  import EyeMap from "./EyeMap.svelte";
+  import EyeScore from "./EyeScore.svelte";
 
   let { photo, items }: { photo: Photo; items: Photo[] } = $props();
 
@@ -68,13 +70,13 @@
 
   // After a short pause on a photo, fetch its full size and its analysis.
   $effect(() => {
-    const id = photoId;
-    const full = untrack(() => urls.full(photo));
+    const current = photo;
+    const full = untrack(() => urls.full(current));
     analysis = null;
     const timer = setTimeout(() => {
       load(full);
-      analysisFor(id).then((a) => {
-        if (photoId === id) analysis = a;
+      analysisFor(current).then((a) => {
+        if (photo === current) analysis = a;
       });
     }, 300);
     return () => clearTimeout(timer);
@@ -163,34 +165,40 @@
   });
 </script>
 
-<div
-  class="stage"
-  class:zoom={shown?.zoomed ?? false}
-  class:dragging
-  bind:this={stage}
-  bind:clientWidth={width}
-  bind:clientHeight={height}
-  onpointerdown={down}
-  onpointermove={move}
-  onpointerup={up}
-  onpointercancel={up}
-  role="presentation"
->
-  {#if ui.heat && !ui.zoom && shown?.id === photoId && !shown.zoomed && analysis}
-    <FocusMap image={shown.img} {analysis} />
-  {/if}
-  {#if loading}<div class="loading muted">{ui.zoom ? "loading the full-size JPEG…" : "loading…"}</div>{/if}
-  {#if ui.heat && !ui.zoom}
-    <div class="legend">
-      sharp <span style:background={blurColour(0.3)}></span><span style:background={blurColour(1)}></span><span style:background={blurColour(2)}></span> soft
-      {#if analysis?.focus.reason}<span class="muted"> · {analysis.focus.reason}</span>{/if}
-    </div>
-  {/if}
-  {#if ui.zoom}<div class="legend">100 % · drag or scroll to move around · <kbd>Z</kbd> back</div>{/if}
+<div class="loupe">
+  <div
+    class="stage"
+    class:zoom={shown?.zoomed ?? false}
+    class:dragging
+    bind:this={stage}
+    bind:clientWidth={width}
+    bind:clientHeight={height}
+    onpointerdown={down}
+    onpointermove={move}
+    onpointerup={up}
+    onpointercancel={up}
+    role="presentation"
+  >
+    {#if ui.overlay === "heat" && !ui.zoom && shown?.id === photoId && !shown.zoomed && analysis}
+      <FocusMap image={shown.img} {analysis} />
+    {:else if ui.overlay === "eyes" && shown?.id === photoId && photo.focus.eye_scores?.length}
+      <EyeMap image={shown.img} eyes={photo.focus.eye_scores} offset={shown.zoomed ? offset : null} />
+    {/if}
+    {#if loading}<div class="loading muted">{ui.zoom ? "loading the full-size JPEG…" : "loading…"}</div>{/if}
+    {#if ui.overlay === "heat" && !ui.zoom}
+      <div class="legend">
+        sharp <span style:background={blurColour(0.3)}></span><span style:background={blurColour(1)}></span><span style:background={blurColour(2)}></span> soft
+        {#if analysis?.focus.reason}<span class="muted"> · {analysis.focus.reason}</span>{/if}
+      </div>
+    {/if}
+    {#if ui.zoom}<div class="legend">100 % · drag or scroll to move around · <kbd>Z</kbd> back</div>{/if}
+  </div>
+  <EyeScore {photo} />
 </div>
 
 <style>
-  .stage { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #0a0a0b; }
+  .loupe { display: flex; flex-direction: column; height: 100%; background: #0a0a0b; }
+  .stage { position: relative; width: 100%; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .stage.zoom { display: block; cursor: grab; }
   .stage.zoom.dragging { cursor: grabbing; }
   .stage :global(img.fit) { max-width: 100%; max-height: 100%; object-fit: contain; display: block; user-select: none; }

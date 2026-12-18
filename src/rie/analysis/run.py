@@ -86,10 +86,11 @@ def analyze_image(task: dict[str, Any]) -> dict[str, Any]:
             green = _jpeg_sharpness_source(img)
         del data
         smap = sharpness.sharpness_map(green)
-        del green
         analyzer = _load_analyzer()
-        found = [f.to_json() for f in analyzer.analyze(img, meta.get("focal_length"))] if analyzer else []
+        faces = analyzer.analyze(img, meta.get("focal_length")) if analyzer else []
+        found = [f.to_json() for f in faces]
         result = focus.inspect(smap, found, meta, orientation if task["kind"] == "raw" else 1)
+        result.eye_scores = focus.measure_eyes(green, smap, faces, (img.shape[1], img.shape[0]))
         out["sharpness"] = {
             "version": sharpness.VERSION,
             "rows": int(smap.blur.shape[0]),
